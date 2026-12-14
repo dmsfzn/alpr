@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Masuk - ALPR</title>
+    <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body class="theme-dark login-body">
+
+    <main class="login">
+        <div class="login-card">
+
+            <header class="login-head">
+                <img src="/static/images/logo_app.png" alt="" class="login-logo" id="login-logo">
+                <span class="plate plate--md"><span>ALPR</span></span>
+                <p class="login-name">Pengenal plat nomor otomatis</p>
+            </header>
+
+            <div class="login-body-inner">
+                <h1>Masuk</h1>
+                <p class="login-lede">Pantau kamera gerbang dan buat laporan plat nomor yang terbaca.</p>
+
+                {% if error %}
+                <div class="alert" role="alert">{{ error }}</div>
+                {% endif %}
+
+                <form action="/login" method="POST" id="login-form">
+                    <div class="field">
+                        <label for="username">Nama pengguna</label>
+                        <input class="input" type="text" id="username" name="username" required autofocus autocomplete="username" spellcheck="false" autocapitalize="off">
+                    </div>
+
+                    <div class="field">
+                        <label for="password">Kata sandi</label>
+                        <div class="pw-wrap">
+                            <input class="input" type="password" id="password" name="password" required autocomplete="current-password">
+                            <button type="button" class="pw-toggle" id="toggle-pwd-btn" aria-controls="password" aria-pressed="false">Lihat</button>
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn--primary" id="login-submit">Masuk</button>
+                </form>
+            </div>
+
+            <footer class="login-foot">
+                Lupa kata sandi? Hubungi admin sistem.
+            </footer>
+        </div>
+
+        {% if instansi and instansi.nama %}
+        <p class="login-org">{{ instansi.nama }}{% if instansi.unit %}<br>{{ instansi.unit }}{% endif %}</p>
+        {% endif %}
+    </main>
+
+    <script>
+        function togglePassword() {
+            const pwdInput = document.getElementById("password");
+            const btn = document.getElementById("toggle-pwd-btn");
+            const show = pwdInput.type === "password";
+            pwdInput.type = show ? "text" : "password";
+            btn.textContent = show ? "Sembunyikan" : "Lihat";
+            btn.setAttribute("aria-pressed", String(show));
+        }
+
+        const loginLogo = document.getElementById("login-logo");
+        if (loginLogo) {
+            loginLogo.addEventListener("error", () => loginLogo.remove());
+        }
+        document.getElementById("toggle-pwd-btn").addEventListener("click", togglePassword);
+        document.getElementById("login-form").addEventListener("submit", () => {
+            const btn = document.getElementById("login-submit");
+            btn.disabled = true;
+            btn.textContent = "Memeriksa…";
+        });
+    </script>
+</body>
+</html>

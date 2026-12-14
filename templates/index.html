@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pantau - ALPR</title>
+    <link rel="stylesheet" href="/static/css/app.css">
+    <script src="/static/js/alpr.js"></script>
+</head>
+<body class="theme-dark">
+
+    {% include '_topbar.html' %}
+
+    <main class="page">
+
+        <h1 class="sr-only">Pantau kamera</h1>
+
+        <div id="conn-alert" class="alert hidden" role="alert">
+            Server tidak terjangkau. Status kamera dan deteksi di halaman ini tidak diperbarui sampai koneksi pulih. Sistem mencoba lagi otomatis.
+        </div>
+
+        <section class="cams" aria-label="Kamera">
+
+            <!-- KAMERA 1: MOTOR -->
+            <article class="cam card">
+                <header class="cam-head card-head">
+                    <span class="dot" id="dot-cam-1"></span>
+                    <h2>Kamera 1 <span class="muted">Jalur motor</span></h2>
+                    <span id="badge-cam-1" class="badge">Offline</span>
+                </header>
+
+                <div class="video-box">
+                    <img id="feed-cam-1" src="" alt="Tayangan kamera 1" class="hidden">
+                    <div id="placeholder-cam-1" class="video-empty">
+                        <strong>Kamera 1 belum aktif</strong>
+                        Isi alamat RTSP di bawah, lalu tekan Mulai.
+                    </div>
+                </div>
+
+                <footer class="card-foot">
+                    <div class="cam-controls">
+                        <label class="sr-only" for="url-cam-1">Alamat RTSP kamera 1</label>
+                        <input class="input" type="text" id="url-cam-1"
+                               placeholder="rtsp://user:pass@ip:port/stream" spellcheck="false">
+                        <button type="button" data-cam-start="1" data-vehicle="motor" id="btn-start-1" class="btn btn--primary">Mulai</button>
+                        <button type="button" data-cam-stop="1" id="btn-stop-1" class="btn btn--danger hidden">Berhenti</button>
+                    </div>
+                    <p class="cam-msg" id="msg-cam-1" role="status"></p>
+                </footer>
+            </article>
+
+            <!-- KAMERA 2: MOBIL -->
+            <article class="cam card">
+                <header class="cam-head card-head">
+                    <span class="dot" id="dot-cam-2"></span>
+                    <h2>Kamera 2 <span class="muted">Jalur mobil</span></h2>
+                    <span id="badge-cam-2" class="badge">Offline</span>
+                </header>
+
+                <div class="video-box">
+                    <img id="feed-cam-2" src="" alt="Tayangan kamera 2" class="hidden">
+                    <div id="placeholder-cam-2" class="video-empty">
+                        <strong>Kamera 2 belum aktif</strong>
+                        Isi alamat RTSP di bawah, lalu tekan Mulai.
+                    </div>
+                </div>
+
+                <footer class="card-foot">
+                    <div class="cam-controls">
+                        <label class="sr-only" for="url-cam-2">Alamat RTSP kamera 2</label>
+                        <input class="input" type="text" id="url-cam-2"
+                               placeholder="rtsp://user:pass@ip:port/stream" spellcheck="false">
+                        <button type="button" data-cam-start="2" data-vehicle="mobil" id="btn-start-2" class="btn btn--primary">Mulai</button>
+                        <button type="button" data-cam-stop="2" id="btn-stop-2" class="btn btn--danger hidden">Berhenti</button>
+                    </div>
+                    <p class="cam-msg" id="msg-cam-2" role="status"></p>
+                </footer>
+            </article>
+
+        </section>
+
+        <!-- DETEKSI TERBARU -->
+        <section class="detect card" aria-labelledby="h-detect">
+            <div class="detect-head card-head">
+                <h2 id="h-detect">Deteksi terbaru</h2>
+                <p class="totals">
+                    <span><b id="stat-total">0</b> total</span>
+                    <span><b id="stat-motor">0</b> motor</span>
+                    <span><b id="stat-mobil">0</b> mobil</span>
+                </p>
+                <a href="/reports" class="btn">Buka laporan</a>
+            </div>
+
+            <div class="latest" id="latest">
+                <div class="latest-photo" id="latest-photo-box">
+                    <img id="latest-photo" src="" alt="Foto plat terakhir" class="hidden">
+                    <span id="latest-photo-empty">Belum ada foto</span>
+                </div>
+                <div id="latest-body">
+                    <div class="latest-empty">
+                        <strong>Belum ada plat terbaca</strong>
+                        Mulai salah satu kamera. Plat yang terbaca muncul di sini.
+                    </div>
+                </div>
+            </div>
+
+            <ul id="recent-mini-list" class="feed"></ul>
+        </section>
+
+    </main>
+
+    <script>
+        const esc = (v) => ALPR.esc(v);
+
+        function setCamMsg(camId, text) {
+            document.getElementById(`msg-cam-${camId}`).textContent = text || '';
+        }
+
+        async function startCamera(camId, vehicleType) {
+            const url = document.getElementById(`url-cam-${camId}`).value.trim();
+            setCamMsg(camId, '');
+            if (!url) {
+                setCamMsg(camId, 'Alamat RTSP belum diisi.');
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/camera/${camId}/start`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ rtsp_url: url, vehicle_type: vehicleType })
+                });
+                if (res.status === 401) {
+                    window.location.href = '/login';
+                    return;
+                }
+                const data = await res.json();
+                if (data.status === 'ok') {
+                    try { localStorage.setItem(`alpr.rtsp.${camId}`, url); } catch (e) { /* penyimpanan tidak tersedia */ }
+                    const feed = document.getElementById(`feed-cam-${camId}`);
+                    const placeholder = document.getElementById(`placeholder-cam-${camId}`);
+                    feed.src = `/video_feed/${camId}?t=` + new Date().getTime();
+                    feed.classList.remove('hidden');
+                    placeholder.classList.add('hidden');
+
+                    document.getElementById(`btn-start-${camId}`).classList.add('hidden');
+                    document.getElementById(`btn-stop-${camId}`).classList.remove('hidden');
+                    updateCameraStatus();
+                } else {
+                    setCamMsg(camId, 'Kamera tidak bisa dimulai: ' + (data.message || 'alasan tidak diketahui') + '.');
+                }
+            } catch (err) {
+                console.error(err);
+                setCamMsg(camId, 'Server tidak terjangkau. Periksa koneksi, lalu coba lagi.');
+            }
+        }
+
+        async function stopCamera(camId) {
+            try {
+                const res = await fetch(`/api/camera/${camId}/stop`, { method: 'POST' });
+                const data = await res.json();
+                if (data.status === 'ok') {
+                    const feed = document.getElementById(`feed-cam-${camId}`);
+                    const placeholder = document.getElementById(`placeholder-cam-${camId}`);
+                    feed.src = "";
+                    feed.classList.add('hidden');
+                    placeholder.classList.remove('hidden');
+
+                    document.getElementById(`btn-start-${camId}`).classList.remove('hidden');
+                    document.getElementById(`btn-stop-${camId}`).classList.add('hidden');
+                    setCamMsg(camId, '');
+                    updateCameraStatus();
+                }
+            } catch (err) {
+                console.error(err);
+            }
+        }
+
+        async function updateCameraStatus() {
+            try {
+                const res = await fetch('/api/camera/status');
+                if (res.status === 401) {
+                    window.location.href = '/login';
+                    return;
+                }
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const status = await res.json();
+                ALPR.setOnline(true);
+
+                [1, 2].forEach(id => {
+                    const cam = status[`cam_${id}`];
+                    const badge = document.getElementById(`badge-cam-${id}`);
+                    const dot = document.getElementById(`dot-cam-${id}`);
+                    const feed = document.getElementById(`feed-cam-${id}`);
+                    const placeholder = document.getElementById(`placeholder-cam-${id}`);
+                    const btnStart = document.getElementById(`btn-start-${id}`);
+                    const btnStop = document.getElementById(`btn-stop-${id}`);
+
+                    if (cam && cam.is_running) {
+                        badge.textContent = `Live ${cam.fps.toFixed(1)} fps`;
+                        badge.className = "badge badge--live";
+                        dot.className = "dot dot--live";
+                        if (!feed.getAttribute('src')) {
+                            feed.src = `/video_feed/${id}?t=` + new Date().getTime();
+                        }
+                        feed.classList.remove('hidden');
+                        placeholder.classList.add('hidden');
+                        btnStart.classList.add('hidden');
+                        btnStop.classList.remove('hidden');
+                    } else {
+                        badge.textContent = "Offline";
+                        badge.className = "badge";
+                        dot.className = "dot";
+                    }
+                });
+            } catch (err) {
+                console.error(err);
+                ALPR.setOnline(false);
+            }
+        }
+
+        let lastLatestId = null;
+
+        function renderLatest(item, isNew) {
+            const box = document.getElementById('latest');
+            const body = document.getElementById('latest-body');
+            const img = document.getElementById('latest-photo');
+            const noPhoto = document.getElementById('latest-photo-empty');
+
+            if (!item) {
+                body.innerHTML = '<div class="latest-empty"><strong>Belum ada plat terbaca</strong>Mulai salah satu kamera. Plat yang terbaca muncul di sini.</div>';
+                img.classList.add('hidden');
+                noPhoto.classList.remove('hidden');
+                return;
+            }
+
+            if (item.foto_crop) {
+                img.src = ALPR.cropUrl(item.foto_crop);
+                img.classList.remove('hidden');
+                noPhoto.classList.add('hidden');
+            } else {
+                img.classList.add('hidden');
+                noPhoto.classList.remove('hidden');
+            }
+
+            body.innerHTML = `
+                ${ALPR.plateHTML(item.nomor_plat, 'lg')}
+                <dl class="latest-meta">
+                    <div><dt>Waktu</dt><dd>${esc(ALPR.shortTime(item.waktu_terdeteksi))}</dd></div>
+                    <div><dt>Jalur</dt><dd>${ALPR.jenisLabel(item)}</dd></div>
+                    <div><dt>Keyakinan</dt><dd>${ALPR.confHTML(item.keyakinan)}</dd></div>
+                </dl>`;
+
+            if (isNew) {
+                box.classList.remove('flash');
+                void box.offsetWidth;
+                box.classList.add('flash');
+            }
+        }
+
+        async function fetchSummaryStats() {
+            try {
+                const res = await fetch('/api/stats');
+                if (res.status === 401) return;
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const stats = await res.json();
+                ALPR.setOnline(true);
+
+                document.getElementById('stat-total').textContent = stats.total || 0;
+                document.getElementById('stat-motor').textContent = stats.motor_count || 0;
+                document.getElementById('stat-mobil').textContent = stats.mobil_count || 0;
+
+                const recent = stats.recent || [];
+                const latest = recent[0] || null;
+                const latestId = latest ? latest.id : null;
+                if (latestId !== lastLatestId) {
+                    renderLatest(latest, lastLatestId !== null);
+                    lastLatestId = latestId;
+                }
+
+                const listEl = document.getElementById('recent-mini-list');
+                const older = recent.slice(1);
+                listEl.innerHTML = older.map(item => `
+                        <li>
+                            ${ALPR.plateHTML(item.nomor_plat, 'sm')}
+                            <span class="jenis">${ALPR.jenisLabel(item)}</span>
+                            <span class="confcell">${ALPR.confHTML(item.keyakinan)}</span>
+                            <span class="time">${esc(ALPR.shortTime(item.waktu_terdeteksi))}</span>
+                        </li>`).join('');
+            } catch (err) {
+                console.error(err);
+                ALPR.setOnline(false);
+            }
+        }
+
+        // Isi ulang alamat RTSP terakhir yang berhasil dipakai di browser ini
+        [1, 2].forEach(id => {
+            try {
+                const saved = localStorage.getItem(`alpr.rtsp.${id}`);
+                if (saved) document.getElementById(`url-cam-${id}`).value = saved;
+            } catch (e) { /* penyimpanan tidak tersedia */ }
+        });
+
+        document.querySelectorAll('[data-cam-start]').forEach(btn => {
+            btn.addEventListener('click', () => startCamera(Number(btn.dataset.camStart), btn.dataset.vehicle));
+        });
+        document.querySelectorAll('[data-cam-stop]').forEach(btn => {
+            btn.addEventListener('click', () => stopCamera(Number(btn.dataset.camStop)));
+        });
+
+        setInterval(() => {
+            updateCameraStatus();
+            fetchSummaryStats();
+        }, 1500);
+
+        updateCameraStatus();
+        fetchSummaryStats();
+    </script>
+</body>
+</html>

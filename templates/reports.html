@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ report_title|default('Laporan') }} - ALPR</title>
+    <link rel="stylesheet" href="/static/css/app.css">
+    <script src="/static/js/alpr.js"></script>
+    <script src="/static/js/html2pdf.bundle.min.js"></script>
+</head>
+<body class="theme-dark">
+
+    {% include '_topbar.html' %}
+
+    {% set ins = instansi|default({}) %}
+
+    <main class="page">
+
+        <div id="conn-alert" class="alert hidden" role="alert">
+            Server tidak terjangkau. Hasil di bawah mungkin sudah tidak terbaru. Sistem mencoba lagi setiap 5 detik.
+        </div>
+
+        <header class="page-head">
+            <h1>{{ report_title|default('Laporan deteksi') }}</h1>
+            <p class="muted" id="report-type-hint">{{ report_hint|default('Saring data per jenis kendaraan dan tanggal, lalu cetak atau unduh sebagai PDF.') }}</p>
+        </header>
+
+        <!-- FILTER -->
+        <section class="card filters-card" aria-label="Filter data">
+            <input type="hidden" id="filter-report-type" value="{{ report_type|default('rekap_perlintasan') }}">
+            <div class="filters">
+
+                <div class="field f-vehicle">
+                    <span class="label" id="lbl-vehicle">Kendaraan</span>
+                    <div class="seg" role="group" aria-labelledby="lbl-vehicle">
+                        <button type="button" data-vehicle="all" aria-pressed="true">Semua</button>
+                        <button type="button" data-vehicle="motor" aria-pressed="false">Motor</button>
+                        <button type="button" data-vehicle="mobil" aria-pressed="false">Mobil</button>
+                    </div>
+                    <input type="hidden" id="filter-vehicle" value="all">
+                </div>
+
+                <div class="field f-search">
+                    <label for="filter-search">Cari plat</label>
+                    <input type="text" id="filter-search" class="input"
+                           placeholder="Contoh: B1234" autocomplete="off" spellcheck="false">
+                </div>
+
+                <div class="field f-date">
+                    <label for="filter-date-from">Dari tanggal</label>
+                    <input type="date" id="filter-date-from" class="input">
+                </div>
+                <div class="field f-date">
+                    <label for="filter-date-to">Sampai tanggal</label>
+                    <input type="date" id="filter-date-to" class="input">
+                </div>
+
+                <div class="f-presets">
+                    <button type="button" class="btn btn--sm" data-preset="today">Hari ini</button>
+                    <button type="button" class="btn btn--sm" data-preset="7days">7 hari terakhir</button>
+                    <button type="button" class="btn btn--sm" data-preset="all">Semua tanggal</button>
+                </div>
+            </div>
+
+            <footer class="card-foot f-actions">
+                <button type="button" class="btn btn--primary" id="btn-open-rekap">Buat laporan sesuai filter</button>
+            </footer>
+        </section>
+
+        <!-- HASIL -->
+        <section class="results card" aria-labelledby="h-results">
+            <div class="results-head card-head">
+                <h2 id="h-results">Hasil deteksi</h2>
+                <p><b id="count-total">0</b> deteksi: <b id="count-motor">0</b> motor, <b id="count-mobil">0</b> mobil</p>
+            </div>
+
+            <div class="table-wrap scroll-pane">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Foto</th>
+                            <th scope="col">Plat</th>
+                            <th scope="col">Jenis</th>
+                            <th scope="col">Waktu</th>
+                            <th scope="col">Keyakinan</th>
+                            <th scope="col" class="c"><span class="sr-only">Aksi</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="tbody-all">
+                        <tr><td colspan="6" class="empty">Memuat data...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+    </main>
+
+
+    <!-- ===================== MODAL LAPORAN ===================== -->
+    <dialog id="modal-report" class="modal" aria-labelledby="modal-toolbar-title">
+        <div class="modal-sheet">
+
+            <div class="modal-bar no-print">
+                <div>
+                    <h2 id="modal-toolbar-title">Pratinjau laporan</h2>
+                    <p>Kop surat, waktu cetak, dan tanda tangan sudah termasuk.</p>
+                </div>
+                <div class="modal-actions">
+                    <button type="button" id="btn-download-pdf" class="btn btn--primary">Unduh PDF</button>
+                    <button type="button" id="btn-print-report" class="btn">Cetak</button>
+                    <button type="button" id="btn-close-modal" class="btn">Tutup</button>
+                </div>
+            </div>
+
+            <!-- AREA CETAK A4 -->
+            <div id="report-printable-area" class="doc">
+
+                <div class="doc-kop">
+                    <div class="doc-logo">
+                        <img id="rpt-logo-kop" src="/static/images/logo_kop.png" alt="Logo instansi" data-hide-on-error="parent">
+                    </div>
+                    <div class="doc-kop-text">
+                        <div class="l1">{{ ins.induk|default('Pemerintah Republik Indonesia') }}</div>
+                        <div class="l2">{{ ins.nama|default('Dinas Perhubungan & Keselamatan Jalan') }}</div>
+                        <div class="l3">{{ ins.unit|default('Unit Pelaksana Teknis Sistem Monitoring Kamera Cerdas (ALPR)') }}</div>
+                        <div class="l4">
+                            {{ ins.alamat|default('Jl. Jenderal Sudirman No. 100, Kawasan Pemerintahan Terpadu • Telepon: (021) 555-0123') }}<br>
+                            {{ ins.kontak|default('Layanan Pengaduan & Informasi Elektronik • Website: https://alpr-monitoring.local') }}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="doc-title">
+                    <h3 id="rpt-title">Surat bukti deteksi plat nomor kendaraan</h3>
+                    <p>Nomor registrasi: <strong id="rpt-doc-no">ALPR/2026/12/0001</strong></p>
+                </div>
+
+                <p id="rpt-intro" class="doc-intro">
+                    Berdasarkan rekaman otomatis sistem kamera cerdas Automatic License Plate Recognition (ALPR) yang dilengkapi teknologi deteksi optik karakter dan kecerdasan buatan, dengan ini menerangkan secara resmi bahwa telah tercatat data perlintasan kendaraan bermotor sebagai berikut:
+                </p>
+
+                <!-- MODE SATUAN -->
+                <div id="rpt-single-section" class="doc-single">
+                    <div class="doc-box">
+                        <table class="doc-kv">
+                            <tbody>
+                                <tr><th scope="row">Nomor plat</th><td class="doc-plate" id="rpt-plate">--</td></tr>
+                                <tr><th scope="row">Jenis kendaraan</th><td id="rpt-vehicle">--</td></tr>
+                                <tr><th scope="row">Waktu terdeteksi</th><td id="rpt-time">--</td></tr>
+                                <tr><th scope="row">Pos kamera</th><td id="rpt-camera">--</td></tr>
+                                <tr><th scope="row">Keyakinan AI (OCR)</th><td id="rpt-rel">--</td></tr>
+                                <tr><th scope="row">Status verifikasi</th><td id="rpt-status"><strong>--</strong></td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="doc-box doc-photo">
+                        <div class="cap">Foto bukti tangkapan kamera</div>
+                        <div class="frame">
+                            <img id="rpt-crop-img" src="" alt="Foto bukti plat" class="hidden">
+                            <span id="rpt-no-img" class="none hidden">Foto bukti tidak tersedia</span>
+                        </div>
+                        <div class="wm">Diambil otomatis oleh sistem ALPR</div>
+                    </div>
+                </div>
+
+                <!-- MODE REKAPITULASI -->
+                <div id="rpt-batch-section" class="hidden">
+                    <div id="rpt-batch-summary" class="doc-summary">
+                        <div><span id="rpt-sum-l1">Periode tanggal</span><strong id="rpt-sum-v1">Semua tanggal</strong></div>
+                        <div><span id="rpt-sum-l2">Kategori kendaraan</span><strong id="rpt-sum-v2">Motor & Mobil</strong></div>
+                        <div><span id="rpt-sum-l3">Total kendaraan</span><strong id="rpt-sum-v3">0</strong></div>
+                        <div><span id="rpt-sum-l4">Rincian (motor / mobil)</span><strong id="rpt-sum-v4">0 / 0</strong></div>
+                    </div>
+
+                    <div class="doc-table-wrap">
+                        <table class="doc-table">
+                            <thead id="rpt-batch-thead"></thead>
+                            <tbody id="rpt-batch-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <p class="doc-note">
+                    <strong>Catatan:</strong> Dokumen ini diterbitkan otomatis oleh sistem pemantauan kamera dan bersumber dari basis data deteksi. Pembacaan plat oleh sistem dapat keliru; data berkeyakinan sedang atau rendah perlu diperiksa petugas sebelum dipakai sebagai dasar tindakan.
+                </p>
+
+                <div class="doc-sign">
+                    <div>
+                        <p><strong>Waktu cetak:</strong> <span id="rpt-print-time">--</span></p>
+                        <p><strong>Tempat cetak:</strong> {{ ins.tempat|default('Pos Kontrol Operasional ALPR') }}</p>
+                        <p><strong>Dicetak oleh:</strong> {{ user|default('admin') }} (operator)</p>
+                    </div>
+
+                    <div class="doc-sign-box">
+                        <p>Ditetapkan pada: <span id="rpt-print-date">--</span></p>
+                        <p><strong>Petugas operator ALPR,</strong></p>
+                        <div class="doc-sign-space"><span>(Tanda tangan dan cap)</span></div>
+                        <p class="doc-sign-name" id="rpt-ttd-name">{{ user|default('admin') }}</p>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </dialog>
+
+    <script>
+        const esc = (v) => ALPR.esc(v);
+
+        const REPORT_TITLES = {
+            rekap_perlintasan: "Laporan rekapitulasi perlintasan kendaraan",
+            validasi_tinggi: "Laporan kendaraan dengan keyakinan tinggi",
+            monitoring_harian: "Laporan rekapitulasi harian per tanggal",
+            statistik_jalur: "Laporan frekuensi dan plat unik per jalur",
+            audit_sistem: "Laporan audit log teknis sistem ALPR"
+        };
+
+        const REPORT_INTROS = {
+            rekap_perlintasan: "Berdasarkan rekaman otomatis sistem kamera cerdas Automatic License Plate Recognition (ALPR), berikut adalah daftar rekapitulasi seluruh perlintasan kendaraan bermotor yang tercatat pada periode dan kategori yang dipilih:",
+            validasi_tinggi: "Laporan ini secara khusus memuat daftar kendaraan bermotor yang terverifikasi oleh sistem kecerdasan buatan dengan tingkat keyakinan pembacaan tinggi beserta skor akurasi OCR:",
+            monitoring_harian: "Berikut disampaikan laporan agregasi volume lalu lintas harian yang merangkum total kendaraan motor, mobil, dan tingkat keakuratan per tanggal selama periode pengawasan:",
+            statistik_jalur: "Berikut adalah rincian rekapitulasi berdasarkan nomor plat unik untuk memantau frekuensi kemunculan kendaraan serta waktu deteksi pertama dan terakhir di masing-masing jalur kamera:",
+            audit_sistem: "Laporan audit teknis ini menyajikan catatan log sistem ALPR secara mendalam mencakup ID basis data, ID pelacakan (track), tingkat kesepakatan voting OCR, serta berkas foto bukti tangkapan:"
+        };
+
+        const REPORT_HINTS = {
+            rekap_perlintasan: "Menampilkan daftar seluruh perlintasan kendaraan pada periode yang dipilih.",
+            validasi_tinggi: "Hanya kendaraan dengan keyakinan tinggi, lengkap dengan persentase akurasinya.",
+            monitoring_harian: "Total motor, mobil, dan keyakinan tinggi yang dikelompokkan per tanggal.",
+            statistik_jalur: "Dikelompokkan per plat unik: jumlah melintas, pertama terlihat, dan terakhir terlihat.",
+            audit_sistem: "Detail teknis: ID record, track ID, skor voting OCR, dan nama file crop."
+        };
+
+        // Status verifikasi mengikuti tingkat keyakinan OCR, bukan teks tetap.
+        const VERIFY_TEXT = {
+            HIGH: "Terverifikasi sistem (keyakinan tinggi)",
+            MEDIUM: "Perlu verifikasi petugas (keyakinan sedang)",
+            LOW: "Belum terverifikasi, perlu pemeriksaan manual (keyakinan rendah)"
+        };
+
+        let filteredRecords = [];
+        let hasLoaded = false;
+        let searchTimer = null;
+
+        // Cari plat langsung saat mengetik (jeda singkat supaya tidak memanggil server tiap huruf)
+        function scheduleSearch() {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(applyFilters, 300);
+        }
+
+        function renderLoadError() {
+            document.getElementById('tbody-all').innerHTML = `
+                <tr><td colspan="6" class="empty">
+                    <strong class="empty-title">Data tidak bisa dimuat</strong>
+                    Server tidak terjangkau. Periksa koneksi ke komputer server, lalu coba lagi.
+                    <div class="empty-action"><button type="button" class="btn btn--sm" data-retry-load="1">Coba lagi</button></div>
+                </td></tr>`;
+        }
+        let activePdfFilename = "Laporan_ALPR.pdf";
+        let lastSignature = null;
+
+        function formatDateInput(d) {
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        }
+
+        function setDatePreset(preset) {
+            const fromEl = document.getElementById('filter-date-from');
+            const toEl = document.getElementById('filter-date-to');
+            const today = new Date();
+
+            if (preset === 'today') {
+                const str = formatDateInput(today);
+                fromEl.value = str;
+                toEl.value = str;
+            } else if (preset === '7days') {
+                const past = new Date(today);
+                past.setDate(today.getDate() - 6);
+                fromEl.value = formatDateInput(past);
+                toEl.value = formatDateInput(today);
+            } else {
+                fromEl.value = '';
+                toEl.value = '';
+            }
+            applyFilters();
+        }
+
+        // Kontrol segmen Semua / Motor / Mobil mengisi input tersembunyi #filter-vehicle
+        document.querySelectorAll('.seg button').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.getElementById('filter-vehicle').value = btn.dataset.vehicle;
+                document.querySelectorAll('.seg button').forEach(b => {
+                    b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+                });
+                applyFilters();
+            });
+        });
+
+        async function applyFilters() {
+            const reportType = document.getElementById('filter-report-type').value;
+            const vehicle = document.getElementById('filter-vehicle').value;
+            const dateFrom = document.getElementById('filter-date-from').value;
+            const dateTo = document.getElementById('filter-date-to').value;
+            const search = document.getElementById('filter-search').value.trim();
+
+            const hintEl = document.getElementById('report-type-hint');
+            if (hintEl) {
+                hintEl.innerText = REPORT_HINTS[reportType] || "";
+            }
+
+            const params = new URLSearchParams();
+            params.set('vehicle', vehicle);
+            params.set('limit', '500');
+            if (dateFrom) params.set('date_from', dateFrom);
+            if (dateTo) params.set('date_to', dateTo);
+            if (search) params.set('search', search);
+            if (reportType === 'validasi_tinggi') {
+                params.set('keyakinan', 'HIGH');
+            }
+
+            try {
+                const res = await fetch('/api/plates?' + params.toString());
+                if (res.status === 401) {
+                    window.location.href = '/login';
+                    return;
+                }
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const rows = await res.json();
+                ALPR.setOnline(true);
+                hasLoaded = true;
+                filteredRecords = rows;
+
+                // Muat ulang otomatis tiap 5 detik; render ulang hanya bila datanya berubah
+                const signature = params.toString() + '|' + rows.map(r => r.id).join(',');
+                if (signature === lastSignature) return;
+                lastSignature = signature;
+
+                const motorCount = rows.filter(r => !ALPR.isMobil(r)).length;
+                const mobilCount = rows.length - motorCount;
+                document.getElementById('count-total').innerText = rows.length;
+                document.getElementById('count-motor').innerText = motorCount;
+                document.getElementById('count-mobil').innerText = mobilCount;
+
+                renderTableRows('tbody-all', rows, 'Tidak ada deteksi untuk filter ini. Ubah tanggal atau jenis kendaraan.');
+            } catch (err) {
+                console.error(err);
+                ALPR.setOnline(false);
+                lastSignature = null;   // render ulang begitu server pulih
+                if (!hasLoaded) renderLoadError();
+            }
+        }
+
+        function renderTableRows(tbodyId, rows, emptyMsg) {
+            const tbody = document.getElementById(tbodyId);
+            if (!rows || rows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="6" class="empty">${emptyMsg}</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = rows.map(p => {
+                const url = ALPR.cropUrl(p.foto_crop);
+                const foto = p.foto_crop
+                    ? `<a href="${esc(url)}" target="_blank" rel="noopener" title="Buka foto penuh"><img class="thumb" src="${esc(url)}" alt="Foto plat ${esc(p.nomor_plat)}" loading="lazy"></a>`
+                    : '<span class="nophoto">-</span>';
+
+                return `
+                    <tr>
+                        <td>${foto}</td>
+                        <td>${ALPR.plateHTML(p.nomor_plat, 'sm')}</td>
+                        <td>${ALPR.jenisLabel(p)}</td>
+                        <td class="num">${esc(ALPR.shortTime(p.waktu_terdeteksi))}</td>
+                        <td>${ALPR.confHTML(p.keyakinan)}</td>
+                        <td class="c">
+                            <button type="button" data-report-id="${Number(p.id)}" class="btn btn--sm">Buat surat</button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function setModalPrintMeta(docNo) {
+            const now = new Date();
+            const tglCetak = now.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+            const jamCetak = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' WIB';
+            document.getElementById('rpt-doc-no').innerText = docNo;
+            document.getElementById('rpt-print-time').innerText = `${tglCetak}, ${jamCetak}`;
+            document.getElementById('rpt-print-date').innerText = tglCetak;
+        }
+
+        function showModal() {
+            const modal = document.getElementById('modal-report');
+            if (!modal.open) modal.showModal();
+            modal.scrollTop = 0;
+            document.body.style.overflow = 'hidden';
+            document.getElementById('btn-close-modal').focus();
+        }
+
+        function tutupModalReport() {
+            const modal = document.getElementById('modal-report');
+            if (modal.open) modal.close();
+        }
+
+        // MODE 1: SURAT PER SATUAN
+        function bukaReportSatuan(id) {
+            const plate = filteredRecords.find(p => p.id === id);
+            if (!plate) return;
+
+            const now = new Date();
+            const tahun = now.getFullYear();
+            const bulan = String(now.getMonth() + 1).padStart(2, '0');
+            const docNo = `ALPR/${tahun}/${bulan}/${String(plate.id).padStart(4, '0')}`;
+            setModalPrintMeta(docNo);
+
+            document.getElementById('modal-toolbar-title').innerText = "Pratinjau surat bukti deteksi";
+            document.getElementById('rpt-title').innerText = "Surat bukti deteksi plat nomor kendaraan";
+            document.getElementById('rpt-intro').innerText =
+                "Berdasarkan rekaman otomatis sistem kamera cerdas Automatic License Plate Recognition (ALPR) yang dilengkapi teknologi deteksi optik karakter dan kecerdasan buatan, dengan ini menerangkan bahwa telah tercatat data perlintasan kendaraan bermotor sebagai berikut:";
+
+            document.getElementById('rpt-single-section').classList.remove('hidden');
+            document.getElementById('rpt-batch-section').classList.add('hidden');
+
+            document.getElementById('rpt-plate').innerText = plate.nomor_plat;
+            document.getElementById('rpt-vehicle').innerText = ALPR.isMobil(plate) ? "Mobil (roda empat)" : "Motor (roda dua)";
+            document.getElementById('rpt-time').innerText = plate.waktu_terdeteksi;
+            document.getElementById('rpt-camera').innerText = plate.kamera_sumber;
+            const persentase = plate.kesepakatan ? Math.round(plate.kesepakatan * 100) : 0;
+            document.getElementById('rpt-rel').innerText = `${ALPR.confLabel(plate.keyakinan)} (akurasi ${persentase}%)`;
+            document.getElementById('rpt-status').innerHTML = `<strong>${esc(VERIFY_TEXT[plate.keyakinan] || 'Belum terverifikasi')}</strong>`;
+
+            const imgEl = document.getElementById('rpt-crop-img');
+            const noImgEl = document.getElementById('rpt-no-img');
+            if (plate.foto_crop) {
+                imgEl.src = ALPR.cropUrl(plate.foto_crop);
+                imgEl.classList.remove('hidden');
+                noImgEl.classList.add('hidden');
+            } else {
+                imgEl.removeAttribute('src');
+                imgEl.classList.add('hidden');
+                noImgEl.classList.remove('hidden');
+            }
+
+            const cleanPlate = (plate.nomor_plat || 'PLAT').replace(/\s+/g, '_');
+            activePdfFilename = `Surat_Bukti_ALPR_${cleanPlate}_${docNo.replace(/[\/\\]/g, '-')}.pdf`;
+            showModal();
+        }
+
+        function setSummaryBox(labels, values) {
+            for (let i = 1; i <= 4; i++) {
+                document.getElementById(`rpt-sum-l${i}`).innerText = labels[i - 1];
+                document.getElementById(`rpt-sum-v${i}`).innerText = values[i - 1];
+            }
+        }
+
+        // MODE 2: LAPORAN REKAPITULASI BERDASARKAN FILTER (5 JENIS)
+        function bukaLaporanRekap() {
+            const reportType = document.getElementById('filter-report-type').value;
+            const vehicle = document.getElementById('filter-vehicle').value;
+            const dateFrom = document.getElementById('filter-date-from').value;
+            const dateTo = document.getElementById('filter-date-to').value;
+
+            const now = new Date();
+            const tahun = now.getFullYear();
+            const bulan = String(now.getMonth() + 1).padStart(2, '0');
+            const tanggal = String(now.getDate()).padStart(2, '0');
+            const docCodes = {
+                rekap_perlintasan: 'REKAP',
+                validasi_tinggi: 'TINGGI',
+                monitoring_harian: 'HARIAN',
+                statistik_jalur: 'UNIK',
+                audit_sistem: 'AUDIT'
+            };
+            const docNo = `ALPR/${docCodes[reportType] || 'REKAP'}/${tahun}${bulan}${tanggal}`;
+            setModalPrintMeta(docNo);
+
+            const titleText = REPORT_TITLES[reportType] || "Laporan hasil deteksi kendaraan ALPR";
+            document.getElementById('modal-toolbar-title').innerText = "Pratinjau " + titleText.toLowerCase();
+            document.getElementById('rpt-title').innerText = titleText;
+            document.getElementById('rpt-intro').innerText = REPORT_INTROS[reportType] || "";
+
+            document.getElementById('rpt-single-section').classList.add('hidden');
+            document.getElementById('rpt-batch-section').classList.remove('hidden');
+
+            let periodLabel = "Semua tanggal";
+            if (dateFrom && dateTo) {
+                periodLabel = `${dateFrom} s/d ${dateTo}`;
+            } else if (dateFrom) {
+                periodLabel = `Mulai ${dateFrom}`;
+            } else if (dateTo) {
+                periodLabel = `Sampai ${dateTo}`;
+            }
+
+            const vehicleLabel = vehicle === 'motor' ? 'Motor saja' : (vehicle === 'mobil' ? 'Mobil saja' : 'Motor & mobil');
+            const motorCount = filteredRecords.filter(r => !ALPR.isMobil(r)).length;
+            const mobilCount = filteredRecords.filter(r => ALPR.isMobil(r)).length;
+
+            const thead = document.getElementById('rpt-batch-thead');
+            const tbody = document.getElementById('rpt-batch-tbody');
+
+            if (reportType === 'monitoring_harian') {
+                // JENIS 3: AGREGASI HARIAN PER TANGGAL
+                const dailyMap = {};
+                filteredRecords.forEach(r => {
+                    const day = (r.waktu_terdeteksi || '').slice(0, 10) || 'Tidak diketahui';
+                    if (!dailyMap[day]) {
+                        dailyMap[day] = { day, motor: 0, mobil: 0, high: 0, total: 0 };
+                    }
+                    if (ALPR.isMobil(r)) dailyMap[day].mobil++;
+                    else dailyMap[day].motor++;
+                    if (r.keyakinan === 'HIGH') dailyMap[day].high++;
+                    dailyMap[day].total++;
+                });
+                const dailyRows = Object.values(dailyMap).sort((a, b) => b.day.localeCompare(a.day));
+                const avgPerDay = dailyRows.length ? (filteredRecords.length / dailyRows.length).toFixed(1) : '0';
+
+                setSummaryBox(
+                    ['Periode tanggal', 'Kategori kendaraan', 'Jumlah hari aktif', 'Rata-rata per hari'],
+                    [periodLabel, vehicleLabel, `${dailyRows.length} hari`, `${avgPerDay} unit/hari`]
+                );
+
+                thead.innerHTML = `
+                    <tr>
+                        <th class="c" style="width:40px">No</th>
+                        <th>Tanggal</th>
+                        <th class="c">Jalur motor</th>
+                        <th class="c">Jalur mobil</th>
+                        <th class="c">Keyakinan tinggi</th>
+                        <th class="c">Total perlintasan</th>
+                    </tr>`;
+
+                tbody.innerHTML = dailyRows.length === 0
+                    ? '<tr><td colspan="6" class="empty">Tidak ada data harian untuk periode ini.</td></tr>'
+                    : dailyRows.map((d, idx) => `
+                        <tr>
+                            <td class="c">${idx + 1}</td>
+                            <td><strong>${esc(d.day)}</strong></td>
+                            <td class="c">${d.motor}</td>
+                            <td class="c">${d.mobil}</td>
+                            <td class="c">${d.high}</td>
+                            <td class="c"><strong>${d.total}</strong></td>
+                        </tr>`).join('');
+
+            } else if (reportType === 'statistik_jalur') {
+                // JENIS 4: PLAT UNIK DAN FREKUENSI
+                const plateMap = {};
+                filteredRecords.forEach(r => {
+                    const jenisText = ALPR.jenisLabel(r);
+                    const key = `${r.nomor_plat}__${jenisText}`;
+                    const t = ALPR.shortTime(r.waktu_terdeteksi);
+                    if (!plateMap[key]) {
+                        plateMap[key] = { plat: r.nomor_plat, jenis: jenisText, count: 0, firstSeen: t, lastSeen: t };
+                    }
+                    plateMap[key].count++;
+                    if (t < plateMap[key].firstSeen) plateMap[key].firstSeen = t;
+                    if (t > plateMap[key].lastSeen) plateMap[key].lastSeen = t;
+                });
+                const uniqueRows = Object.values(plateMap).sort((a, b) => b.count - a.count);
+
+                setSummaryBox(
+                    ['Periode tanggal', 'Kategori kendaraan', 'Total plat unik', 'Total kemunculan'],
+                    [periodLabel, vehicleLabel, `${uniqueRows.length} plat`, `${filteredRecords.length} kali`]
+                );
+
+                thead.innerHTML = `
+                    <tr>
+                        <th class="c" style="width:40px">No</th>
+                        <th>Nomor plat</th>
+                        <th>Jenis</th>
+                        <th class="c">Frekuensi</th>
+                        <th>Pertama terlihat</th>
+                        <th>Terakhir terlihat</th>
+                    </tr>`;
+
+                tbody.innerHTML = uniqueRows.length === 0
+                    ? '<tr><td colspan="6" class="empty">Tidak ada data plat unik untuk filter ini.</td></tr>'
+                    : uniqueRows.map((u, idx) => `
+                        <tr>
+                            <td class="c">${idx + 1}</td>
+                            <td class="mono">${esc(u.plat)}</td>
+                            <td>${u.jenis}</td>
+                            <td class="c"><strong>${u.count}x</strong></td>
+                            <td>${esc(u.firstSeen)}</td>
+                            <td>${esc(u.lastSeen)}</td>
+                        </tr>`).join('');
+
+            } else if (reportType === 'audit_sistem') {
+                // JENIS 5: AUDIT LOG TEKNIS
+                const withPhoto = filteredRecords.filter(r => Boolean(r.foto_crop)).length;
+                const highCount = filteredRecords.filter(r => r.keyakinan === 'HIGH').length;
+                const medCount = filteredRecords.filter(r => r.keyakinan === 'MEDIUM').length;
+                const lowCount = filteredRecords.filter(r => r.keyakinan === 'LOW').length;
+
+                setSummaryBox(
+                    ['Periode audit', 'Total log record', 'Tinggi / sedang / rendah', 'Foto bukti tersedia'],
+                    [periodLabel, `${filteredRecords.length} baris`, `${highCount} / ${medCount} / ${lowCount}`, `${withPhoto} dari ${filteredRecords.length}`]
+                );
+
+                thead.innerHTML = `
+                    <tr>
+                        <th class="c">ID</th>
+                        <th class="c">Track</th>
+                        <th>Timestamp</th>
+                        <th>Nomor plat</th>
+                        <th class="c">Voting OCR</th>
+                        <th>Berkas foto crop</th>
+                    </tr>`;
+
+                tbody.innerHTML = filteredRecords.length === 0
+                    ? '<tr><td colspan="6" class="empty">Tidak ada log audit pada filter ini.</td></tr>'
+                    : filteredRecords.map(p => {
+                        const acc = p.kesepakatan ? `${Math.round(p.kesepakatan * 100)}%` : '-';
+                        const fileName = p.foto_crop ? p.foto_crop.split(/[\\/]/).pop() : '(tidak ada)';
+                        return `
+                            <tr>
+                                <td class="c">#${Number(p.id)}</td>
+                                <td class="c">${p.track_id ?? '-'}</td>
+                                <td>${esc(p.waktu_terdeteksi)}</td>
+                                <td class="mono">${esc(p.nomor_plat)}</td>
+                                <td class="c">${esc(ALPR.confLabel(p.keyakinan))} (${acc})</td>
+                                <td class="id">${esc(fileName)}</td>
+                            </tr>`;
+                    }).join('');
+
+            } else if (reportType === 'validasi_tinggi') {
+                // JENIS 2: KENDARAAN TERVALIDASI TINGGI
+                const avgAcc = filteredRecords.length
+                    ? Math.round(filteredRecords.reduce((sum, r) => sum + (r.kesepakatan || 0), 0) / filteredRecords.length * 100)
+                    : 0;
+
+                setSummaryBox(
+                    ['Periode tanggal', 'Kategori kendaraan', 'Total keyakinan tinggi', 'Rata-rata akurasi OCR'],
+                    [periodLabel, vehicleLabel, `${filteredRecords.length} unit`, `${avgAcc}%`]
+                );
+
+                thead.innerHTML = `
+                    <tr>
+                        <th class="c" style="width:40px">No</th>
+                        <th>Nomor plat</th>
+                        <th>Jenis</th>
+                        <th>Waktu deteksi</th>
+                        <th class="c">Akurasi OCR</th>
+                        <th class="c">Status verifikasi</th>
+                    </tr>`;
+
+                tbody.innerHTML = filteredRecords.length === 0
+                    ? '<tr><td colspan="6" class="empty">Belum ada kendaraan dengan keyakinan tinggi pada filter ini.</td></tr>'
+                    : filteredRecords.map((p, idx) => {
+                        const acc = p.kesepakatan ? `${Math.round(p.kesepakatan * 100)}%` : '-';
+                        return `
+                            <tr>
+                                <td class="c">${idx + 1}</td>
+                                <td class="mono">${esc(p.nomor_plat)}</td>
+                                <td>${ALPR.jenisLabel(p)}</td>
+                                <td>${esc(ALPR.shortTime(p.waktu_terdeteksi))}</td>
+                                <td class="c">${acc}</td>
+                                <td class="c"><strong>Keyakinan tinggi</strong></td>
+                            </tr>`;
+                    }).join('');
+
+            } else {
+                // JENIS 1: REKAPITULASI PERLINTASAN
+                setSummaryBox(
+                    ['Periode tanggal', 'Kategori kendaraan', 'Total kendaraan', 'Rincian (motor / mobil)'],
+                    [periodLabel, vehicleLabel, `${filteredRecords.length} unit`, `${motorCount} motor / ${mobilCount} mobil`]
+                );
+
+                thead.innerHTML = `
+                    <tr>
+                        <th class="c" style="width:40px">No</th>
+                        <th>Waktu deteksi</th>
+                        <th>Jenis</th>
+                        <th>Pos kamera</th>
+                        <th>Nomor plat</th>
+                        <th class="c">Keyakinan</th>
+                    </tr>`;
+
+                tbody.innerHTML = filteredRecords.length === 0
+                    ? '<tr><td colspan="6" class="empty">Tidak ada data kendaraan yang sesuai dengan filter.</td></tr>'
+                    : filteredRecords.map((p, idx) => `
+                        <tr>
+                            <td class="c">${idx + 1}</td>
+                            <td>${esc(ALPR.shortTime(p.waktu_terdeteksi))}</td>
+                            <td>${ALPR.jenisLabel(p)}</td>
+                            <td>${esc(p.kamera_sumber)}</td>
+                            <td class="mono">${esc(p.nomor_plat)}</td>
+                            <td class="c">${esc(ALPR.confLabel(p.keyakinan))}</td>
+                        </tr>`).join('');
+            }
+
+            activePdfFilename = `Laporan_${reportType}_${vehicle}_${tahun}${bulan}${tanggal}.pdf`;
+            showModal();
+        }
+
+        function downloadAsPDF() {
+            const element = document.getElementById('report-printable-area');
+            const btn = document.getElementById('btn-download-pdf');
+            const originalContent = btn.innerHTML;
+
+            btn.innerHTML = 'Menyiapkan PDF...';
+            btn.disabled = true;
+
+            const opt = {
+                margin: [8, 10, 8, 10],
+                filename: activePdfFilename,
+                image: { type: 'jpeg', quality: 0.98 },
+                html2canvas: { scale: 2, useCORS: true, logging: false },
+                jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+            };
+
+            html2pdf().set(opt).from(element).save().then(() => {
+                btn.innerHTML = originalContent;
+                btn.disabled = false;
+            }).catch(err => {
+                console.error("Error html2pdf:", err);
+                btn.innerHTML = originalContent;
+                btn.disabled = false;
+                window.print();   // cadangan: pakai Cetak / Simpan sebagai PDF dari browser
+            });
+        }
+
+        const modalReport = document.getElementById('modal-report');
+        modalReport.addEventListener('click', function(e) {
+            if (e.target === modalReport) {
+                tutupModalReport();
+            }
+        });
+        modalReport.addEventListener('close', function() {
+            document.body.style.overflow = '';
+        });
+
+        document.getElementById('filter-search').addEventListener('input', scheduleSearch);
+        document.getElementById('filter-search').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') applyFilters();
+        });
+        document.getElementById('filter-date-from').addEventListener('change', applyFilters);
+        document.getElementById('filter-date-to').addEventListener('change', applyFilters);
+        document.querySelectorAll('[data-preset]').forEach(btn => {
+            btn.addEventListener('click', () => setDatePreset(btn.dataset.preset));
+        });
+        document.getElementById('btn-open-rekap').addEventListener('click', bukaLaporanRekap);
+        document.getElementById('btn-download-pdf').addEventListener('click', downloadAsPDF);
+        document.getElementById('btn-print-report').addEventListener('click', () => window.print());
+        document.getElementById('btn-close-modal').addEventListener('click', tutupModalReport);
+
+        document.getElementById('tbody-all').addEventListener('click', function(e) {
+            const reportBtn = e.target.closest('[data-report-id]');
+            if (reportBtn) {
+                bukaReportSatuan(Number(reportBtn.dataset.reportId));
+                return;
+            }
+            if (e.target.closest('[data-retry-load]')) {
+                applyFilters();
+            }
+        });
+
+        applyFilters();
+        setInterval(applyFilters, 5000);
+    </script>
+</body>
+</html>
