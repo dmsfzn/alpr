@@ -83,6 +83,21 @@ def init_db():
         c.execute("CREATE INDEX IF NOT EXISTS idx_waktu ON log_plat (waktu_terdeteksi)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_jenis ON log_plat (jenis_kendaraan)")
 
+        # Tabel Log Kamera Aktif / Mati
+        c.execute("""
+        CREATE TABLE IF NOT EXISTS log_kamera (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            cam_id INTEGER NOT NULL,
+            kamera_sumber TEXT NOT NULL,
+            jenis_kendaraan TEXT NOT NULL,
+            status TEXT NOT NULL,
+            keterangan TEXT DEFAULT '',
+            waktu TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS idx_camlog_waktu ON log_kamera (waktu)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_camlog_cam ON log_kamera (cam_id)")
+
         # Tabel Pengguna (Login)
         c.execute("""
         CREATE TABLE IF NOT EXISTS users (
@@ -142,6 +157,20 @@ def save_to_db(data):
         conn.close()
 
 
+def save_camera_log(cam_id, kamera_sumber, jenis_kendaraan, status, keterangan=""):
+    """Catat status kamera AKTIF / MATI beserta alasannya ke SQLite."""
+    waktu_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with db_lock:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute("""
+        INSERT INTO log_kamera (cam_id, kamera_sumber, jenis_kendaraan, status, keterangan, waktu)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """, (cam_id, kamera_sumber, jenis_kendaraan, status, keterangan, waktu_str))
+        conn.commit()
+        conn.close()
+
+
 # ------------------------------------------------------------------------------
 # 2. WORKER KAMERA RTSP DENGAN ENCODING MJPEG STREAM
 # ------------------------------------------------------------------------------
@@ -161,15 +190,18 @@ class WebCameraWorker:
         self.fps = 0.0
         self.lock = threading.Lock()
         self.recent_plates = {}
+        self.stop_reason = ""
 
     def start(self):
         if self.is_running:
             return
+        self.stop_reason = ""
         self.is_running = True
         self.thread = threading.Thread(target=self._run_loop, daemon=True)
         self.thread.start()
 
     def stop(self):
+        self.stop_reason = "Dihentikan operator"
         self.is_running = False
         if self.thread and self.thread.is_alive():
             self.thread.join(timeout=1.0)
@@ -193,6 +225,7 @@ class WebCameraWorker:
         reader = plate_infer.StreamReader(self.rtsp_url)
         t0 = time.time()
         frame_count = 0
+        save_camera_log(self.cam_id, self.name, self.vehicle_type, "AKTIF", "Streaming RTSP dimulai")
 
         try:
             for idx, t, frame in reader.frames():
@@ -234,11 +267,15 @@ class WebCameraWorker:
                         self.latest_jpeg = buffer.tobytes()
 
         except Exception as e:
+            if not self.stop_reason:
+                self.stop_reason = f"Error koneksi: {e}"
             print(f"[Error WebCam {self.name}]: {e}")
         finally:
             reader.close()
             col.flush_all()
             self.is_running = False
+            reason = self.stop_reason or "Streaming berakhir / terputus"
+            save_camera_log(self.cam_id, self.name, self.vehicle_type, "MATI", reason)
 
     def _on_plate_flush(self, row_dict, crop_paths):
         """Dijalankan saat motor selesai melintas -> kirim ke task OCR async."""
@@ -370,9 +407,9 @@ REPORT_TYPES = {
         'title': 'Kendaraan dengan keyakinan tinggi',
         'hint': 'Hanya kendaraan dengan keyakinan tinggi, lengkap dengan persentase akurasinya.'
     },
-    'monitoring_harian': {
-        'title': 'Rekapitulasi harian per tanggal',
-        'hint': 'Total motor, mobil, dan keyakinan tinggi yang dikelompokkan per tanggal.'
+    'log_kamera': {
+        'title': 'Log kamera aktif dan mati',
+        'hint': 'Riwayat waktu kamera mulai aktif, berhenti, atau terputus pada masing-masing jalur.'
     },
     'statistik_jalur': {
         'title': 'Frekuensi dan plat unik per jalur',
@@ -388,6 +425,8 @@ REPORT_TYPES = {
 @app.route('/reports/<report_type>')
 def reports_page(report_type='rekap_perlintasan'):
     """Halaman Hasil Deteksi & Laporan per jenis laporan."""
+    if report_type == 'monitoring_harian':
+        report_type = 'log_kamera'
     if report_type not in REPORT_TYPES:
         report_type = 'rekap_perlintasan'
     meta = REPORT_TYPES[report_type]
@@ -581,6 +620,56 @@ def get_stats():
         "latest_mobil": latest_mobil,
         "recent": recent
     })
+
+@app.route('/api/camera-logs')
+def get_camera_logs():
+    """Mengambil riwayat log status kamera aktif/mati dari SQLite."""
+    vehicle = request.args.get('vehicle', 'all').lower().strip()
+    date_from = request.args.get('date_from', '').strip()
+    date_to = request.args.get('date_to', '').strip()
+    search = request.args.get('search', '').upper().strip()
+    try:
+        limit = min(max(int(request.args.get('limit', 200)), 1), 1000)
+    except ValueError:
+        limit = 200
+
+    clauses = ["1=1"]
+    params = []
+
+    if vehicle in ('motor', 'mobil'):
+        clauses.append("LOWER(jenis_kendaraan) = ?")
+        params.append(vehicle)
+
+    if date_from:
+        clauses.append("substr(waktu, 1, 10) >= ?")
+        params.append(date_from)
+
+    if date_to:
+        clauses.append("substr(waktu, 1, 10) <= ?")
+        params.append(date_to)
+
+    if search:
+        clauses.append("(UPPER(kamera_sumber) LIKE ? OR UPPER(status) LIKE ? OR UPPER(keterangan) LIKE ?)")
+        params.extend([f"%{search}%", f"%{search}%", f"%{search}%"])
+
+    where_sql = " AND ".join(clauses)
+    query = f"""
+        SELECT id, cam_id, kamera_sumber, jenis_kendaraan, status, keterangan, waktu
+        FROM log_kamera
+        WHERE {where_sql}
+        ORDER BY id DESC
+        LIMIT ?
+    """
+    params.append(limit)
+
+    with db_lock:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute(query, params)
+        rows = [dict(r) for r in c.fetchall()]
+        conn.close()
+    return jsonify(rows)
 
 @app.route('/crops/<path:filename>')
 def serve_crop(filename):

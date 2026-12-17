@@ -41,9 +41,9 @@
                 </div>
 
                 <div class="field f-search">
-                    <label for="filter-search">Cari plat</label>
+                    <label for="filter-search">{{ 'Cari kamera / status' if report_type == 'log_kamera' else 'Cari plat' }}</label>
                     <input type="text" id="filter-search" class="input"
-                           placeholder="Contoh: B1234" autocomplete="off" spellcheck="false">
+                           placeholder="{{ 'Contoh: AKTIF atau Kamera 1' if report_type == 'log_kamera' else 'Contoh: B1234' }}" autocomplete="off" spellcheck="false">
                 </div>
 
                 <div class="field f-date">
@@ -70,13 +70,22 @@
         <!-- HASIL -->
         <section class="results card" aria-labelledby="h-results">
             <div class="results-head card-head">
-                <h2 id="h-results">Hasil deteksi</h2>
-                <p><b id="count-total">0</b> deteksi: <b id="count-motor">0</b> motor, <b id="count-mobil">0</b> mobil</p>
+                <h2 id="h-results">{{ 'Log status kamera' if report_type == 'log_kamera' else 'Hasil deteksi' }}</h2>
+                <p><b id="count-total">0</b> {{ 'catatan' if report_type == 'log_kamera' else 'deteksi' }}: <b id="count-motor">0</b> motor, <b id="count-mobil">0</b> mobil</p>
             </div>
 
             <div class="table-wrap scroll-pane">
                 <table class="table">
-                    <thead>
+                    <thead id="thead-all">
+                        {% if report_type == 'log_kamera' %}
+                        <tr>
+                            <th scope="col">Kamera</th>
+                            <th scope="col">Jalur</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Waktu</th>
+                            <th scope="col">Keterangan</th>
+                        </tr>
+                        {% else %}
                         <tr>
                             <th scope="col">Foto</th>
                             <th scope="col">Plat</th>
@@ -85,9 +94,10 @@
                             <th scope="col">Keyakinan</th>
                             <th scope="col" class="c"><span class="sr-only">Aksi</span></th>
                         </tr>
+                        {% endif %}
                     </thead>
                     <tbody id="tbody-all">
-                        <tr><td colspan="6" class="empty">Memuat data...</td></tr>
+                        <tr><td colspan="{{ 5 if report_type == 'log_kamera' else 6 }}" class="empty">Memuat data...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -210,7 +220,7 @@
         const REPORT_TITLES = {
             rekap_perlintasan: "Laporan rekapitulasi perlintasan kendaraan",
             validasi_tinggi: "Laporan kendaraan dengan keyakinan tinggi",
-            monitoring_harian: "Laporan rekapitulasi harian per tanggal",
+            log_kamera: "Laporan log kamera aktif dan mati",
             statistik_jalur: "Laporan frekuensi dan plat unik per jalur",
             audit_sistem: "Laporan audit log teknis sistem ALPR"
         };
@@ -218,7 +228,7 @@
         const REPORT_INTROS = {
             rekap_perlintasan: "Berdasarkan rekaman otomatis sistem kamera cerdas Automatic License Plate Recognition (ALPR), berikut adalah daftar rekapitulasi seluruh perlintasan kendaraan bermotor yang tercatat pada periode dan kategori yang dipilih:",
             validasi_tinggi: "Laporan ini secara khusus memuat daftar kendaraan bermotor yang terverifikasi oleh sistem kecerdasan buatan dengan tingkat keyakinan pembacaan tinggi beserta skor akurasi OCR:",
-            monitoring_harian: "Berikut disampaikan laporan agregasi volume lalu lintas harian yang merangkum total kendaraan motor, mobil, dan tingkat keakuratan per tanggal selama periode pengawasan:",
+            log_kamera: "Berikut disampaikan catatan operasional status kamera CCTV/RTSP pada sistem ALPR yang merangkum waktu kamera mulai aktif, berhenti oleh operator, maupun terputus selama periode pengawasan:",
             statistik_jalur: "Berikut adalah rincian rekapitulasi berdasarkan nomor plat unik untuk memantau frekuensi kemunculan kendaraan serta waktu deteksi pertama dan terakhir di masing-masing jalur kamera:",
             audit_sistem: "Laporan audit teknis ini menyajikan catatan log sistem ALPR secara mendalam mencakup ID basis data, ID pelacakan (track), tingkat kesepakatan voting OCR, serta berkas foto bukti tangkapan:"
         };
@@ -226,7 +236,7 @@
         const REPORT_HINTS = {
             rekap_perlintasan: "Menampilkan daftar seluruh perlintasan kendaraan pada periode yang dipilih.",
             validasi_tinggi: "Hanya kendaraan dengan keyakinan tinggi, lengkap dengan persentase akurasinya.",
-            monitoring_harian: "Total motor, mobil, dan keyakinan tinggi yang dikelompokkan per tanggal.",
+            log_kamera: "Riwayat waktu kamera mulai aktif, berhenti, atau terputus pada masing-masing jalur.",
             statistik_jalur: "Dikelompokkan per plat unik: jumlah melintas, pertama terlihat, dan terakhir terlihat.",
             audit_sistem: "Detail teknis: ID record, track ID, skor voting OCR, dan nama file crop."
         };
@@ -320,8 +330,9 @@
                 params.set('keyakinan', 'HIGH');
             }
 
+            const endpoint = reportType === 'log_kamera' ? '/api/camera-logs' : '/api/plates';
             try {
-                const res = await fetch('/api/plates?' + params.toString());
+                const res = await fetch(endpoint + '?' + params.toString());
                 if (res.status === 401) {
                     window.location.href = '/login';
                     return;
@@ -333,7 +344,7 @@
                 filteredRecords = rows;
 
                 // Muat ulang otomatis tiap 5 detik; render ulang hanya bila datanya berubah
-                const signature = params.toString() + '|' + rows.map(r => r.id).join(',');
+                const signature = reportType + '|' + params.toString() + '|' + rows.map(r => r.id).join(',');
                 if (signature === lastSignature) return;
                 lastSignature = signature;
 
@@ -343,13 +354,38 @@
                 document.getElementById('count-motor').innerText = motorCount;
                 document.getElementById('count-mobil').innerText = mobilCount;
 
-                renderTableRows('tbody-all', rows, 'Tidak ada deteksi untuk filter ini. Ubah tanggal atau jenis kendaraan.');
+                if (reportType === 'log_kamera') {
+                    renderCameraLogRows('tbody-all', rows, 'Belum ada log kamera aktif/mati untuk filter ini.');
+                } else {
+                    renderTableRows('tbody-all', rows, 'Tidak ada deteksi untuk filter ini. Ubah tanggal atau jenis kendaraan.');
+                }
             } catch (err) {
                 console.error(err);
                 ALPR.setOnline(false);
                 lastSignature = null;   // render ulang begitu server pulih
                 if (!hasLoaded) renderLoadError();
             }
+        }
+
+        function renderCameraLogRows(tbodyId, rows, emptyMsg) {
+            const tbody = document.getElementById(tbodyId);
+            if (!rows || rows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="empty">${emptyMsg}</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = rows.map(r => {
+                const isAktif = String(r.status || '').toUpperCase() === 'AKTIF';
+                const badge = `<span class="conf ${isAktif ? 'conf--high' : 'conf--low'}">${isAktif ? 'Aktif' : 'Mati'}</span>`;
+                return `
+                    <tr>
+                        <td><strong>${esc(r.kamera_sumber)}</strong></td>
+                        <td>${ALPR.jenisLabel(r)}</td>
+                        <td>${badge}</td>
+                        <td class="num">${esc(ALPR.shortTime(r.waktu))}</td>
+                        <td>${esc(r.keterangan || '-')}</td>
+                    </tr>
+                `;
+            }).join('');
         }
 
         function renderTableRows(tbodyId, rows, emptyMsg) {
@@ -467,7 +503,7 @@
             const docCodes = {
                 rekap_perlintasan: 'REKAP',
                 validasi_tinggi: 'TINGGI',
-                monitoring_harian: 'HARIAN',
+                log_kamera: 'KAMERA',
                 statistik_jalur: 'UNIK',
                 audit_sistem: 'AUDIT'
             };
@@ -498,48 +534,40 @@
             const thead = document.getElementById('rpt-batch-thead');
             const tbody = document.getElementById('rpt-batch-tbody');
 
-            if (reportType === 'monitoring_harian') {
-                // JENIS 3: AGREGASI HARIAN PER TANGGAL
-                const dailyMap = {};
-                filteredRecords.forEach(r => {
-                    const day = (r.waktu_terdeteksi || '').slice(0, 10) || 'Tidak diketahui';
-                    if (!dailyMap[day]) {
-                        dailyMap[day] = { day, motor: 0, mobil: 0, high: 0, total: 0 };
-                    }
-                    if (ALPR.isMobil(r)) dailyMap[day].mobil++;
-                    else dailyMap[day].motor++;
-                    if (r.keyakinan === 'HIGH') dailyMap[day].high++;
-                    dailyMap[day].total++;
-                });
-                const dailyRows = Object.values(dailyMap).sort((a, b) => b.day.localeCompare(a.day));
-                const avgPerDay = dailyRows.length ? (filteredRecords.length / dailyRows.length).toFixed(1) : '0';
+            if (reportType === 'log_kamera') {
+                // JENIS 3: LOG KAMERA AKTIF / MATI
+                const aktifCount = filteredRecords.filter(r => String(r.status || '').toUpperCase() === 'AKTIF').length;
+                const matiCount = filteredRecords.length - aktifCount;
 
                 setSummaryBox(
-                    ['Periode tanggal', 'Kategori kendaraan', 'Jumlah hari aktif', 'Rata-rata per hari'],
-                    [periodLabel, vehicleLabel, `${dailyRows.length} hari`, `${avgPerDay} unit/hari`]
+                    ['Periode tanggal', 'Kategori jalur', 'Log aktif / mati', 'Total catatan'],
+                    [periodLabel, vehicleLabel, `${aktifCount} aktif / ${matiCount} mati`, `${filteredRecords.length} log`]
                 );
 
                 thead.innerHTML = `
                     <tr>
                         <th class="c" style="width:40px">No</th>
-                        <th>Tanggal</th>
-                        <th class="c">Jalur motor</th>
-                        <th class="c">Jalur mobil</th>
-                        <th class="c">Keyakinan tinggi</th>
-                        <th class="c">Total perlintasan</th>
+                        <th>Waktu</th>
+                        <th>Kamera</th>
+                        <th>Jalur</th>
+                        <th class="c">Status</th>
+                        <th>Keterangan</th>
                     </tr>`;
 
-                tbody.innerHTML = dailyRows.length === 0
-                    ? '<tr><td colspan="6" class="empty">Tidak ada data harian untuk periode ini.</td></tr>'
-                    : dailyRows.map((d, idx) => `
+                tbody.innerHTML = filteredRecords.length === 0
+                    ? '<tr><td colspan="6" class="empty">Tidak ada log kamera aktif/mati untuk periode ini.</td></tr>'
+                    : filteredRecords.map((r, idx) => {
+                        const isAktif = String(r.status || '').toUpperCase() === 'AKTIF';
+                        return `
                         <tr>
                             <td class="c">${idx + 1}</td>
-                            <td><strong>${esc(d.day)}</strong></td>
-                            <td class="c">${d.motor}</td>
-                            <td class="c">${d.mobil}</td>
-                            <td class="c">${d.high}</td>
-                            <td class="c"><strong>${d.total}</strong></td>
-                        </tr>`).join('');
+                            <td>${esc(ALPR.shortTime(r.waktu))}</td>
+                            <td><strong>${esc(r.kamera_sumber)}</strong></td>
+                            <td>${ALPR.jenisLabel(r)}</td>
+                            <td class="c"><strong>${isAktif ? 'AKTIF' : 'MATI'}</strong></td>
+                            <td>${esc(r.keterangan || '-')}</td>
+                        </tr>`;
+                    }).join('');
 
             } else if (reportType === 'statistik_jalur') {
                 // JENIS 4: PLAT UNIK DAN FREKUENSI
