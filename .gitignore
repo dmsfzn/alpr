@@ -21,9 +21,11 @@ __pycache__/
 *.sqlite
 *.sqlite3
 plate_out/
+uploads/
 
-# Logs
+# Logs & archives
 *.log
+*.zip
 
 # IDE & OS files
 .vscode/

@@ -24,6 +24,7 @@ import cv2
 from dotenv import load_dotenv
 from flask import Flask, render_template, Response, request, jsonify, send_file, redirect, url_for, session
 from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
 
 # Import modul ALPR yang sudah ada
 import plate_infer
@@ -39,6 +40,8 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY", "alpr_camera_security_secret
 DEFAULT_MODEL_PATH = str(BASE_DIR / "best.pt") if (BASE_DIR / "best.pt").exists() else r"d:\te\best.pt"
 MODEL_PATH = os.environ.get("MODEL_PATH", DEFAULT_MODEL_PATH)
 DB_PATH = os.environ.get("DB_PATH", "alpr_database.db")
+UPLOAD_DIR = BASE_DIR / "uploads"
+ALLOWED_VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
 db_lock = threading.Lock()
 
 # Identitas instansi untuk kop surat laporan. Atur lewat environment bila perlu, mis.:
@@ -185,6 +188,7 @@ class WebCameraWorker:
         self.vehicle_type = vehicle_type
 
         self.is_running = False
+        self.is_live = plate_infer.is_stream(rtsp_url)
         self.thread = None
         self.latest_jpeg = None
         self.fps = 0.0
@@ -217,18 +221,30 @@ class WebCameraWorker:
         out_dir.mkdir(parents=True, exist_ok=True)
 
         col = plate_infer.PlateCollector(
-            out_dir, live=True, lost_sec=2.0, min_hits=3, min_plate_w=50,
+            out_dir, live=self.is_live, lost_sec=2.0, min_hits=3, min_plate_w=50,
             pad=0.1, merge_dist=1.0, topk=5, crop_gap=0.3,
             on_flush=self._on_plate_flush
         )
 
-        reader = plate_infer.StreamReader(self.rtsp_url)
+        reader = None
         t0 = time.time()
         frame_count = 0
-        save_camera_log(self.cam_id, self.name, self.vehicle_type, "AKTIF", "Streaming RTSP dimulai")
 
         try:
+            if self.is_live:
+                reader = plate_infer.StreamReader(self.rtsp_url)
+                save_camera_log(self.cam_id, self.name, self.vehicle_type, "AKTIF", "Streaming RTSP dimulai")
+                frame_interval = 0.0
+            else:
+                reader = plate_infer.FileReader(self.rtsp_url)
+                save_camera_log(
+                    self.cam_id, self.name, self.vehicle_type, "AKTIF",
+                    f"Pemutaran rekaman dimulai: {Path(self.rtsp_url).name}"
+                )
+                frame_interval = 1.0 / min(max(reader.fps, 1.0), 30.0)
+
             for idx, t, frame in reader.frames():
+                loop_start = time.time()
                 if not self.is_running:
                     break
 
@@ -266,15 +282,22 @@ class WebCameraWorker:
                     with self.lock:
                         self.latest_jpeg = buffer.tobytes()
 
+                if frame_interval > 0:
+                    elapsed_step = time.time() - loop_start
+                    if elapsed_step < frame_interval:
+                        time.sleep(frame_interval - elapsed_step)
+
         except Exception as e:
             if not self.stop_reason:
                 self.stop_reason = f"Error koneksi: {e}"
             print(f"[Error WebCam {self.name}]: {e}")
         finally:
-            reader.close()
+            if reader is not None:
+                reader.close()
             col.flush_all()
             self.is_running = False
-            reason = self.stop_reason or "Streaming berakhir / terputus"
+            default_reason = "Streaming berakhir / terputus" if self.is_live else "Pemutaran rekaman selesai"
+            reason = self.stop_reason or default_reason
             save_camera_log(self.cam_id, self.name, self.vehicle_type, "MATI", reason)
 
     def _on_plate_flush(self, row_dict, crop_paths):
@@ -294,7 +317,7 @@ class WebCameraWorker:
             valid = res["valid"]
             best_crop = crop_paths[0] if crop_paths else ""
             track_id = row_dict["track_id"]
-            waktu_str = row_dict["first_time"]
+            waktu_str = row_dict["first_time"] if self.is_live else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
             # Filter format plat nomor Indonesia
             if not valid:
@@ -403,10 +426,6 @@ REPORT_TYPES = {
         'title': 'Rekapitulasi perlintasan kendaraan',
         'hint': 'Menampilkan daftar seluruh perlintasan kendaraan pada periode yang dipilih.'
     },
-    'validasi_tinggi': {
-        'title': 'Kendaraan dengan keyakinan tinggi',
-        'hint': 'Hanya kendaraan dengan keyakinan tinggi, lengkap dengan persentase akurasinya.'
-    },
     'log_kamera': {
         'title': 'Log kamera aktif dan mati',
         'hint': 'Riwayat waktu kamera mulai aktif, berhenti, atau terputus pada masing-masing jalur.'
@@ -457,34 +476,58 @@ def video_feed(cam_id):
     return Response(generate_mjpeg(cam_id),
                     mimetype='multipart/x-mixed-replace; boundary=frame')
 
-@app.route('/api/camera/<int:cam_id>/start', methods=['POST'])
-def start_camera(cam_id):
-    """Memulai streaming RTSP untuk kamera 1 (Motor) atau kamera 2 (Mobil)."""
-    data = request.get_json() or {}
-    rtsp_url = data.get('rtsp_url', '').strip()
-    if not rtsp_url:
-        return jsonify({"status": "error", "message": "URL RTSP tidak boleh kosong"}), 400
-
-    # Stop jika sudah aktif sebelumnya
+def _launch_camera_worker(cam_id, source, vehicle_type):
+    """Menghentikan worker lama jika ada lalu memulai worker kamera/rekaman baru."""
     if cameras.get(cam_id) and cameras[cam_id].is_running:
         cameras[cam_id].stop()
 
-    vehicle_type = data.get('vehicle_type') or ("motor" if cam_id == 1 else "mobil")
-    label_jenis = "Motor" if vehicle_type == "motor" else "Mobil"
+    vtype = vehicle_type or ("motor" if cam_id == 1 else "mobil")
+    label_jenis = "Motor" if vtype == "motor" else "Mobil"
     name = f"Kamera {cam_id} ({label_jenis})"
     worker = WebCameraWorker(
         cam_id=cam_id,
         name=name,
-        rtsp_url=rtsp_url,
+        rtsp_url=source,
         model=yolo_model,
         ocr_engines=ocr_engines,
         ocr_executor=ocr_executor,
-        vehicle_type=vehicle_type
+        vehicle_type=vtype
     )
     cameras[cam_id] = worker
     worker.start()
+    return name
 
+@app.route('/api/camera/<int:cam_id>/start', methods=['POST'])
+def start_camera(cam_id):
+    """Memulai streaming RTSP atau file rekaman lokal untuk kamera 1 (Motor) / kamera 2 (Mobil)."""
+    data = request.get_json() or {}
+    source = data.get('rtsp_url', '').strip()
+    if not source:
+        return jsonify({"status": "error", "message": "URL RTSP atau path rekaman tidak boleh kosong"}), 400
+    if not plate_infer.is_stream(source) and not Path(source).is_file():
+        return jsonify({"status": "error", "message": "File rekaman lokal tidak ditemukan"}), 400
+
+    name = _launch_camera_worker(cam_id, source, data.get('vehicle_type'))
     return jsonify({"status": "ok", "message": f"{name} berhasil dimulai"})
+
+@app.route('/api/camera/<int:cam_id>/upload', methods=['POST'])
+def upload_camera_video(cam_id):
+    """Mengunggah rekaman video dari komputer pengguna dan langsung memprosesnya."""
+    file = request.files.get('video')
+    if not file or not file.filename:
+        return jsonify({"status": "error", "message": "Pilih file video rekaman terlebih dahulu"}), 400
+
+    safe_name = secure_filename(file.filename)
+    ext = Path(safe_name).suffix.lower()
+    if ext not in ALLOWED_VIDEO_EXTS:
+        return jsonify({"status": "error", "message": "Format video harus .mp4, .avi, .mov, .mkv, atau .webm"}), 400
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    save_path = UPLOAD_DIR / f"cam_{cam_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{safe_name}"
+    file.save(save_path)
+
+    name = _launch_camera_worker(cam_id, str(save_path), request.form.get('vehicle_type'))
+    return jsonify({"status": "ok", "message": f"{name} memutar {safe_name}"})
 
 @app.route('/api/camera/<int:cam_id>/stop', methods=['POST'])
 def stop_camera(cam_id):
