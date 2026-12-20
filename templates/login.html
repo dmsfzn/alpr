@@ -1,20 +1,21 @@
 <!DOCTYPE html>
 <html lang="id">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Masuk - ALPR</title>
     <link rel="stylesheet" href="/static/css/app.css">
 </head>
+
 <body class="theme-dark login-body">
 
     <main class="login">
         <div class="login-card">
 
             <header class="login-head">
-                <img src="/static/images/logo_app.png" alt="" class="login-logo" id="login-logo">
-                <span class="plate plate--md"><span>ALPR</span></span>
-                <p class="login-name">Pengenal plat nomor otomatis</p>
+                <img src="/static/images/logo_app.png" alt="" class="login-logo" id="login-logo" width="88" height="88">
+                <p class="login-name"><strong>ALPR</strong>Pengenal plat nomor otomatis</p>
             </header>
 
             <div class="login-body-inner">
@@ -28,14 +29,17 @@
                 <form action="/login" method="POST" id="login-form">
                     <div class="field">
                         <label for="username">Nama pengguna</label>
-                        <input class="input" type="text" id="username" name="username" required autofocus autocomplete="username" spellcheck="false" autocapitalize="off">
+                        <input class="input" type="text" id="username" name="username" required autofocus
+                            autocomplete="username" spellcheck="false" autocapitalize="off">
                     </div>
 
                     <div class="field">
                         <label for="password">Kata sandi</label>
                         <div class="pw-wrap">
-                            <input class="input" type="password" id="password" name="password" required autocomplete="current-password">
-                            <button type="button" class="pw-toggle" id="toggle-pwd-btn" aria-controls="password" aria-pressed="false">Lihat</button>
+                            <input class="input" type="password" id="password" name="password" required
+                                autocomplete="current-password">
+                            <button type="button" class="pw-toggle" id="toggle-pwd-btn" aria-controls="password"
+                                aria-pressed="false">Lihat</button>
                         </div>
                     </div>
 
@@ -75,4 +79,5 @@
         });
     </script>
 </body>
+
 </html>
