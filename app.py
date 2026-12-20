@@ -44,6 +44,10 @@ UPLOAD_DIR = BASE_DIR / "uploads"
 ALLOWED_VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
 db_lock = threading.Lock()
 
+# Penomoran KOP
+from report_number import init_report_number
+init_report_number(app, DB_PATH)
+
 # Identitas instansi untuk kop surat laporan. Atur lewat environment bila perlu, mis.:
 #   ALPR_INSTANSI_NAMA="Dinas Perhubungan Kota X"
 # Yang tidak diatur memakai teks bawaan di templates/reports.html.
