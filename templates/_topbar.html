@@ -6,8 +6,7 @@
     <nav class="nav" aria-label="Menu utama">
         <a href="/"{% if active_page == 'live' %} aria-current="page"{% endif %}>Pantau</a>
         <a href="/reports/rekap_perlintasan"{% if active_page == 'reports_rekap_perlintasan' %} aria-current="page"{% endif %}>Rekap Perlintasan</a>
-        <a href="/reports/validasi_tinggi"{% if active_page == 'reports_validasi_tinggi' %} aria-current="page"{% endif %}>Keyakinan Tinggi</a>
-        <a href="/reports/monitoring_harian"{% if active_page == 'reports_monitoring_harian' %} aria-current="page"{% endif %}>Rekap Harian</a>
+        <a href="/reports/log_kamera"{% if active_page == 'reports_log_kamera' %} aria-current="page"{% endif %}>Log Kamera</a>
         <a href="/reports/statistik_jalur"{% if active_page == 'reports_statistik_jalur' %} aria-current="page"{% endif %}>Frekuensi Plat</a>
         <a href="/reports/audit_sistem"{% if active_page == 'reports_audit_sistem' %} aria-current="page"{% endif %}>Audit Sistem</a>
     </nav>

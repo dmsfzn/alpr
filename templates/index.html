@@ -33,15 +33,17 @@
                     <img id="feed-cam-1" src="" alt="Tayangan kamera 1" class="hidden">
                     <div id="placeholder-cam-1" class="video-empty">
                         <strong>Kamera 1 belum aktif</strong>
-                        Isi alamat RTSP di bawah, lalu tekan Mulai.
+                        Isi alamat RTSP atau pilih file rekaman di bawah.
                     </div>
                 </div>
 
                 <footer class="card-foot">
                     <div class="cam-controls">
-                        <label class="sr-only" for="url-cam-1">Alamat RTSP kamera 1</label>
+                        <label class="sr-only" for="url-cam-1">Alamat RTSP atau path rekaman kamera 1</label>
                         <input class="input" type="text" id="url-cam-1"
-                               placeholder="rtsp://user:pass@ip:port/stream" spellcheck="false">
+                               placeholder="rtsp://user:pass@ip:port/stream atau path video" spellcheck="false">
+                        <input type="file" id="file-cam-1" accept="video/*" class="sr-only" data-cam-file="1" data-vehicle="motor">
+                        <button type="button" data-cam-upload="1" class="btn">Pilih rekaman</button>
                         <button type="button" data-cam-start="1" data-vehicle="motor" id="btn-start-1" class="btn btn--primary">Mulai</button>
                         <button type="button" data-cam-stop="1" id="btn-stop-1" class="btn btn--danger hidden">Berhenti</button>
                     </div>
@@ -61,15 +63,17 @@
                     <img id="feed-cam-2" src="" alt="Tayangan kamera 2" class="hidden">
                     <div id="placeholder-cam-2" class="video-empty">
                         <strong>Kamera 2 belum aktif</strong>
-                        Isi alamat RTSP di bawah, lalu tekan Mulai.
+                        Isi alamat RTSP atau pilih file rekaman di bawah.
                     </div>
                 </div>
 
                 <footer class="card-foot">
                     <div class="cam-controls">
-                        <label class="sr-only" for="url-cam-2">Alamat RTSP kamera 2</label>
+                        <label class="sr-only" for="url-cam-2">Alamat RTSP atau path rekaman kamera 2</label>
                         <input class="input" type="text" id="url-cam-2"
-                               placeholder="rtsp://user:pass@ip:port/stream" spellcheck="false">
+                               placeholder="rtsp://user:pass@ip:port/stream atau path video" spellcheck="false">
+                        <input type="file" id="file-cam-2" accept="video/*" class="sr-only" data-cam-file="2" data-vehicle="mobil">
+                        <button type="button" data-cam-upload="2" class="btn">Pilih rekaman</button>
                         <button type="button" data-cam-start="2" data-vehicle="mobil" id="btn-start-2" class="btn btn--primary">Mulai</button>
                         <button type="button" data-cam-stop="2" id="btn-stop-2" class="btn btn--danger hidden">Berhenti</button>
                     </div>
@@ -116,11 +120,23 @@
             document.getElementById(`msg-cam-${camId}`).textContent = text || '';
         }
 
+        function activateCameraFeed(camId) {
+            const feed = document.getElementById(`feed-cam-${camId}`);
+            const placeholder = document.getElementById(`placeholder-cam-${camId}`);
+            feed.src = `/video_feed/${camId}?t=` + new Date().getTime();
+            feed.classList.remove('hidden');
+            placeholder.classList.add('hidden');
+
+            document.getElementById(`btn-start-${camId}`).classList.add('hidden');
+            document.getElementById(`btn-stop-${camId}`).classList.remove('hidden');
+            updateCameraStatus();
+        }
+
         async function startCamera(camId, vehicleType) {
             const url = document.getElementById(`url-cam-${camId}`).value.trim();
             setCamMsg(camId, '');
             if (!url) {
-                setCamMsg(camId, 'Alamat RTSP belum diisi.');
+                setCamMsg(camId, 'Alamat RTSP atau path rekaman belum diisi.');
                 return;
             }
 
@@ -137,17 +153,38 @@
                 const data = await res.json();
                 if (data.status === 'ok') {
                     try { localStorage.setItem(`alpr.rtsp.${camId}`, url); } catch (e) { /* penyimpanan tidak tersedia */ }
-                    const feed = document.getElementById(`feed-cam-${camId}`);
-                    const placeholder = document.getElementById(`placeholder-cam-${camId}`);
-                    feed.src = `/video_feed/${camId}?t=` + new Date().getTime();
-                    feed.classList.remove('hidden');
-                    placeholder.classList.add('hidden');
-
-                    document.getElementById(`btn-start-${camId}`).classList.add('hidden');
-                    document.getElementById(`btn-stop-${camId}`).classList.remove('hidden');
-                    updateCameraStatus();
+                    activateCameraFeed(camId);
                 } else {
                     setCamMsg(camId, 'Kamera tidak bisa dimulai: ' + (data.message || 'alasan tidak diketahui') + '.');
+                }
+            } catch (err) {
+                console.error(err);
+                setCamMsg(camId, 'Server tidak terjangkau. Periksa koneksi, lalu coba lagi.');
+            }
+        }
+
+        async function uploadCameraVideo(camId, vehicleType, file) {
+            if (!file) return;
+            setCamMsg(camId, 'Mengunggah rekaman…');
+            const form = new FormData();
+            form.append('video', file);
+            form.append('vehicle_type', vehicleType);
+
+            try {
+                const res = await fetch(`/api/camera/${camId}/upload`, {
+                    method: 'POST',
+                    body: form
+                });
+                if (res.status === 401) {
+                    window.location.href = '/login';
+                    return;
+                }
+                const data = await res.json();
+                if (data.status === 'ok') {
+                    setCamMsg(camId, data.message || 'Memutar rekaman.');
+                    activateCameraFeed(camId);
+                } else {
+                    setCamMsg(camId, 'Rekaman gagal diputar: ' + (data.message || 'alasan tidak diketahui') + '.');
                 }
             } catch (err) {
                 console.error(err);
@@ -306,6 +343,19 @@
         });
         document.querySelectorAll('[data-cam-stop]').forEach(btn => {
             btn.addEventListener('click', () => stopCamera(Number(btn.dataset.camStop)));
+        });
+        document.querySelectorAll('[data-cam-upload]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const input = document.getElementById(`file-cam-${btn.dataset.camUpload}`);
+                if (input) input.click();
+            });
+        });
+        document.querySelectorAll('[data-cam-file]').forEach(input => {
+            input.addEventListener('change', () => {
+                const file = input.files && input.files[0];
+                if (file) uploadCameraVideo(Number(input.dataset.camFile), input.dataset.vehicle, file);
+                input.value = '';
+            });
         });
 
         setInterval(() => {

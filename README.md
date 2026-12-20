@@ -13,10 +13,13 @@ Aplikasi web **Automatic License Plate Recognition (ALPR)** berbasis **Flask, YO
 | `plate_ocr.py` | Modul pembacaan teks plat menggunakan voting **fast-plate-ocr** + **RapidOCR** beserta normalisasi format plat Indonesia. |
 | `templates/login.html` | Halaman login sebelum masuk ke sistem. |
 | `templates/index.html` | **Form 1 — Live Camera Monitoring**: menampilkan 2 layar live RTSP (Kamera 1 Motor & Kamera 2 Mobil) beserta ringkasan singkat hasil deteksi terbaru. |
-| `templates/reports.html` | **Form 2 — Hasil Deteksi & Laporan**: memisahkan tabel hasil Kamera 1 (Motor) dan Kamera 2 (Mobil), filter periode/kendaraan, serta generator laporan PDF/cetak. |
-| `templates/_sidebar.html` | Sidebar navigasi yang dapat disembunyikan dan dimunculkan (*collapsible*) untuk berpindah antar form. |
+| `templates/reports.html` | **Halaman Laporan**: menampilkan 4 tab laporan terpisah (Rekap Perlintasan, Log Kamera, Frekuensi Plat, Audit Sistem) beserta generator cetak/PDF. |
+| `templates/_topbar.html` | Bilah navigasi atas untuk berpindah antara halaman Pantau dan ke-5 tab laporan. |
+| `.env.example` | Template konfigurasi environment yang disalin menjadi `.env` saat instalasi. |
+| `requirements.txt` | Daftar dependensi Python yang dipasang ke dalam `.venv`. |
+| `best.pt` | Bobot model YOLO11 untuk deteksi plat nomor. |
 | `static/images/` | Folder penyimpanan logo aplikasi (`logo_app.png`) dan logo kop surat laporan (`logo_kop.png`). |
-| `alpr_database.db` | Database SQLite otomatis yang menyimpan tabel `users` (akun login) dan `log_plat` (riwayat deteksi plat). |
+| `alpr_database.db` | Database SQLite otomatis yang menyimpan tabel `users`, `log_plat`, dan `log_kamera`. |
 | `plate_out/` | Folder penyimpanan gambar potongan plat (*crop*) hasil tangkapan kamera. |
 
 ---
@@ -24,9 +27,10 @@ Aplikasi web **Automatic License Plate Recognition (ALPR)** berbasis **Flask, YO
 ## 2. Alur Kerja Sistem
 
 1. **Autentikasi Login**: Pengguna wajib masuk melalui `/login` sebelum mengakses live kamera, data plat, maupun laporan.
-2. **Dual Live RTSP Streaming**:
+2. **Dual Live RTSP & Input Rekaman**:
    - **Kamera 1** dikhususkan untuk **Jalur Motor** (`jenis_kendaraan = 'motor'`).
    - **Kamera 2** dikhususkan untuk **Jalur Mobil** (`jenis_kendaraan = 'mobil'`).
+   - Mendukung URL stream RTSP maupun **input file rekaman video sendiri** (via tombol **Pilih rekaman** atau path file lokal).
    - Kedua kamera berjalan di *background thread* terpisah agar streaming tetap lancar.
 3. **Deteksi, Tracking & OCR**:
    - Saat kendaraan melintas, `plate_infer.py` melacak kotak plat nomor dan mengambil beberapa *crop* terbaik.
@@ -47,33 +51,118 @@ Seluruh laporan menggunakan **template formal instansi** yang seragam (memuat lo
 - **Diakses dari:** Tombol **`Report`** pada setiap baris data di tabel Motor maupun tabel Mobil.
 - **Kegunaan:** Sebagai bukti resmi satu kali perlintasan kendaraan tertentu, lengkap dengan nomor plat, jenis kendaraan, pos kamera, waktu deteksi, skor keyakinan AI, dan **foto bukti crop** dari kamera.
 
-### B. 5 Jenis Laporan Rekapitulasi (Sesuai Filter)
-Dapat dibuat melalui tombol **`Buat Laporan Sesuai Filter`** dengan kombinasi filter **Range Tanggal** (*Hari Ini*, *7 Hari Terakhir*, *Semua*, atau pilih tanggal manual), **Opsi Kendaraan** (*Semua*, *Motor Saja*, atau *Mobil Saja*), dan **Pencarian Nomor Plat**:
+### B. 4 Jenis Laporan Rekapitulasi (Sesuai Filter)
+Dapat dibuat melalui tombol **`Buat Laporan Sesuai Filter`** dengan kombinasi filter **Range Tanggal** (*Hari Ini*, *7 Hari Terakhir*, *Semua*, atau pilih tanggal manual), **Opsi Kendaraan** (*Semua*, *Motor Saja*, atau *Mobil Saja*), dan **Pencarian**:
 
 | No | Nama Laporan | Isi & Kegunaan |
 | :--- | :--- | :--- |
 | **1** | **Laporan Rekapitulasi Perlintasan Kendaraan** | Menampilkan daftar kronologis seluruh perlintasan kendaraan sesuai filter periode dan jenis kendaraan. Berguna untuk arsip daftar kendaraan yang masuk/keluar secara menyeluruh. |
-| **2** | **Laporan Kendaraan Tervalidasi Tinggi (HIGH)** | Menyaring dan menampilkan hanya kendaraan dengan tingkat keyakinan pembacaan OCR `HIGH` beserta persentase akurasinya. Berguna untuk pelaporan atau verifikasi dengan tingkat kepastian data paling tinggi. |
-| **3** | **Laporan Rekapitulasi Harian Per Tanggal** | Mengelompokkan data **per tanggal** dan menghitung jumlah Motor, jumlah Mobil, jumlah HIGH, total perlintasan per hari, serta rata-rata harian. Berguna untuk melihat tren volume lalu lintas harian. |
-| **4** | **Laporan Frekuensi & Plat Unik Per Jalur** | Mengelompokkan data berdasarkan **nomor plat unik** untuk menghitung berapa kali kendaraan yang sama melintas (`x` kali), waktu pertama terlihat, dan terakhir terlihat. Berguna untuk memantau kendaraan yang sering keluar-masuk. |
-| **5** | **Laporan Audit Log Teknis Sistem ALPR** | Menyajikan data teknis sistem per baris log: `ID Record`, `Track ID`, timestamp ISO lengkap, distribusi keyakinan (`HIGH/MEDIUM/LOW`), hasil voting OCR, dan nama berkas foto crop. Berguna untuk audit data dan pengecekan teknis operator/IT. |
+| **2** | **Log Kamera Aktif & Mati** | Mencatat riwayat waktu kamera mulai aktif (`AKTIF`), dihentikan operator, atau terputus (`MATI`) beserta keterangannya pada masing-masing jalur. |
+| **3** | **Laporan Frekuensi & Plat Unik Per Jalur** | Mengelompokkan data berdasarkan **nomor plat unik** untuk menghitung berapa kali kendaraan yang sama melintas (`x` kali), waktu pertama terlihat, dan terakhir terlihat. Berguna untuk memantau kendaraan yang sering keluar-masuk. |
+| **4** | **Laporan Audit Log Teknis Sistem ALPR** | Menyajikan data teknis sistem per baris log: `ID Record`, `Track ID`, timestamp ISO lengkap, distribusi keyakinan (`HIGH/MEDIUM/LOW`), hasil voting OCR, dan nama berkas foto crop. Berguna untuk audit data dan pengecekan teknis operator/IT. |
 
 ---
 
-## 4. Cara Menjalankan & Kredensial Default
+## 4. Tutorial Instalasi & Menjalankan di Komputer Lain
 
-1. Pastikan model YOLO11 `best.pt` tersedia di direktori aplikasi (`d:\map\best.pt`).
-2. Jalankan server web melalui terminal:
-   ```bash
-   python app.py
-   ```
-3. Buka browser dan akses:
-   ```text
-   http://localhost:5000
-   ```
-4. Masuk menggunakan akun default:
-   - **Username:** `admin`
-   - **Password:** `admin123`
+### Prasyarat
+- **Python 3.10 – 3.12** (disarankan **Python 3.12**) terpasang dengan `pip` dan `venv`.
+- **Git** untuk clone repository.
+- File model YOLO11 **`best.pt`** di folder root proyek.
+
+### Langkah 1 — Clone Repository
+```bash
+git clone https://github.com/dmsfzn/alpr.git
+cd alpr
+```
+*(Opsional)* Jika ingin memakai branch tertentu, misalnya `feat/log-kamera`:
+```bash
+git checkout feat/log-kamera
+```
+
+### Langkah 2 — Buat dan Aktifkan Virtual Environment (`.venv`)
+
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+> Jika muncul error execution policy di PowerShell, jalankan sekali:
+> `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`
+
+**Windows (Command Prompt / CMD):**
+```cmd
+python -m venv .venv
+.venv\Scripts\activate.bat
+```
+
+**Linux / macOS:**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+### Langkah 3 — Install Dependensi
+Pastikan `.venv` sudah aktif (muncul `(.venv)` di awal baris terminal), lalu jalankan:
+```bash
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### Langkah 4 — Konfigurasi File `.env`
+Salin file template `.env.example` menjadi `.env`:
+
+**Windows (PowerShell / CMD):**
+```powershell
+copy .env.example .env
+```
+
+**Linux / macOS:**
+```bash
+cp .env.example .env
+```
+
+Buka `.env` dan sesuaikan nilainya:
+```env
+FLASK_SECRET_KEY=ganti-dengan-string-acak-yang-aman
+HOST=0.0.0.0
+PORT=5000
+FLASK_DEBUG=false
+
+MODEL_PATH=best.pt
+DB_PATH=alpr_database.db
+
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=admin123
+
+# Opsional: identitas instansi untuk kop surat laporan
+# ALPR_INSTANSI_INDUK=
+# ALPR_INSTANSI_NAMA=
+# ALPR_INSTANSI_UNIT=
+# ALPR_INSTANSI_ALAMAT=
+# ALPR_INSTANSI_KONTAK=
+# ALPR_INSTANSI_TEMPAT=
+```
+> **Catatan:**
+> - `ADMIN_USERNAME` dan `ADMIN_PASSWORD` hanya dipakai saat pertama kali database dibuat (ketika user tersebut belum ada di tabel `users`).
+> - Jika file `best.pt` diletakkan di folder lain, ubah `MODEL_PATH` ke path lengkap file model tersebut.
+> - Jangan pernah meng-commit `.env` ke GitHub (sudah otomatis diabaikan oleh `.gitignore`).
+
+### Langkah 5 — Jalankan Aplikasi
+Pastikan `.venv` aktif, lalu jalankan:
+```bash
+python app.py
+```
+Atau langsung tanpa aktivasi manual di Windows PowerShell:
+```powershell
+.\.venv\Scripts\python.exe app.py
+```
+
+Buka browser dan akses:
+```text
+http://localhost:5000
+```
+Masuk menggunakan akun yang diatur di `.env` (default: **`admin`** / **`admin123`**).
 
 ---
 
