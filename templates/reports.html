@@ -113,11 +113,10 @@
             <div class="modal-bar no-print">
                 <div>
                     <h2 id="modal-toolbar-title">Pratinjau laporan</h2>
-                    <p id="modal-note">Kop surat, waktu cetak, dan tanda tangan sudah termasuk.</p>
+                    <p id="modal-note">Nomor dokumen dipakai saat Unduh PDF.</p>
                 </div>
                 <div class="modal-actions">
                     <button type="button" id="btn-download-pdf" class="btn btn--primary">Unduh PDF</button>
-                    <button type="button" id="btn-print-report" class="btn">Cetak</button>
                     <button type="button" id="btn-close-modal" class="btn">Tutup</button>
                 </div>
                 <p id="modal-msg" class="modal-msg hidden" role="alert"></p>
@@ -273,8 +272,11 @@
         let activePdfFilename = "Laporan_ALPR.pdf";
 
         // ---------- Penomoran laporan (urut per bulan, dari server) ----------
+        // Laporan rekap dan surat satuan sama-sama bernomor urut per bulan (kode berbeda).
         // Pratinjau hanya mengintip nomor berikutnya. Nomor baru dipakai saat Unduh PDF;
-        // unduh ulang dokumen yang sama memakai nomor yang sama.
+        // unduh ulang dokumen yang sama memakai nomor yang sama. Dokumen bernomor hanya keluar
+        // sebagai PDF supaya setiap nomor punya arsip file.
+        const SINGLE_DOC_CODE = 'BKT-RANMOR';   // surat bukti deteksi satuan ("Buat surat")
         const DOC_CODES = {
             rekap_perlintasan: 'RKP-RANMOR',
             validasi_tinggi: 'TINGGI',
@@ -283,7 +285,7 @@
             audit_sistem: 'AUDIT'
         };
         const BULAN_ROMAWI = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
-        let docNumbering = null;   // { kode, seq, nomor, dipakai } untuk laporan yang sedang dibuka; null = surat satuan
+        let docNumbering = null;   // { kode, seq, nomor, dipakai } untuk dokumen yang sedang dibuka
 
         function setModalMsg(text) {
             const el = document.getElementById('modal-msg');
@@ -518,15 +520,10 @@
             const plate = filteredRecords.find(p => p.id === id);
             if (!plate) return;
 
-            const now = new Date();
-            const tahun = now.getFullYear();
-            const bulan = String(now.getMonth() + 1).padStart(2, '0');
-            const docNo = `ALPR/${tahun}/${bulan}/${String(plate.id).padStart(4, '0')}`;
-            setModalPrintMeta(docNo);
-            docNumbering = null;
+            setModalPrintMeta(null);
             setModalMsg('');
-            document.getElementById('modal-note').innerText = 'Kop surat, waktu cetak, dan tanda tangan sudah termasuk.';
-            document.getElementById('btn-print-report').classList.remove('hidden');
+            previewDocNumber(SINGLE_DOC_CODE);
+            document.getElementById('modal-note').innerText = 'Nomor surat dipakai saat Unduh PDF. Untuk mencetak, buka file PDF yang diunduh.';
 
             document.getElementById('modal-toolbar-title').innerText = "Pratinjau surat bukti deteksi";
             document.getElementById('rpt-title').innerText = "Surat bukti deteksi plat nomor kendaraan";
@@ -557,7 +554,7 @@
             }
 
             const cleanPlate = (plate.nomor_plat || 'PLAT').replace(/\s+/g, '_');
-            activePdfFilename = `Surat_Bukti_ALPR_${cleanPlate}_${docNo.replace(/[\/\\]/g, '-')}.pdf`;
+            activePdfFilename = `Surat_Bukti_${cleanPlate}.pdf`;   // + _No-<urut> saat nomor dipakai
             showModal();
         }
 
@@ -583,8 +580,6 @@
             setModalMsg('');
             previewDocNumber(DOC_CODES[reportType] || 'RKP-RANMOR');
             document.getElementById('modal-note').innerText = 'Nomor laporan dipakai saat Unduh PDF. Untuk mencetak, buka file PDF yang diunduh.';
-            // Laporan bernomor hanya keluar sebagai PDF, supaya setiap nomor punya arsip file.
-            document.getElementById('btn-print-report').classList.add('hidden');
 
             const titleText = REPORT_TITLES[reportType] || "Laporan hasil deteksi kendaraan ALPR";
             document.getElementById('modal-toolbar-title').innerText = "Pratinjau " + titleText.charAt(0).toLowerCase() + titleText.slice(1);
@@ -844,7 +839,6 @@
         });
         document.getElementById('btn-open-rekap').addEventListener('click', bukaLaporanRekap);
         document.getElementById('btn-download-pdf').addEventListener('click', (e) => withDocNumber(e.currentTarget, downloadAsPDF));
-        document.getElementById('btn-print-report').addEventListener('click', () => window.print());   // hanya tampil untuk surat satuan
         document.getElementById('btn-close-modal').addEventListener('click', tutupModalReport);
 
         document.getElementById('tbody-all').addEventListener('click', function(e) {

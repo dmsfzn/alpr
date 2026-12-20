@@ -367,8 +367,10 @@ select.input { padding-right: 6px; }
 .doc-title { text-align: center; margin: 16px 0 14px; }
 .doc-title h3 { font-size: 16px; font-weight: 700; letter-spacing: 0.04em; text-decoration: underline; text-transform: uppercase; text-wrap: balance; }
 .doc-title p { margin-top: 4px; font-size: 13px; color: #54534e; }
-/* nomor dibaca utuh oleh html2pdf: tanpa angka tabular supaya tidak muncul spasi liar di PDF */
-#rpt-doc-no { font-variant-numeric: normal; white-space: nowrap; }
+/* html2pdf salah mengukur angka tabular dan menyisipkan spasi liar (mis. "B1 234TJK"),
+   jadi di dalam dokumen angka memakai lebar normal. */
+.doc, .doc * { font-variant-numeric: normal; }
+#rpt-doc-no { white-space: nowrap; }
 .doc-intro { text-align: justify; font-size: 13px; margin-bottom: 14px; }
 
 .doc-single { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; margin: 14px 0; font-size: 13px; }
