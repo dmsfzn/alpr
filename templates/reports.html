@@ -113,36 +113,40 @@
             <div class="modal-bar no-print">
                 <div>
                     <h2 id="modal-toolbar-title">Pratinjau laporan</h2>
-                    <p>Kop surat, waktu cetak, dan tanda tangan sudah termasuk.</p>
+                    <p id="modal-note">Kop surat, waktu cetak, dan tanda tangan sudah termasuk.</p>
                 </div>
                 <div class="modal-actions">
                     <button type="button" id="btn-download-pdf" class="btn btn--primary">Unduh PDF</button>
                     <button type="button" id="btn-print-report" class="btn">Cetak</button>
                     <button type="button" id="btn-close-modal" class="btn">Tutup</button>
                 </div>
+                <p id="modal-msg" class="modal-msg hidden" role="alert"></p>
             </div>
 
             <!-- AREA CETAK A4 -->
             <div id="report-printable-area" class="doc">
 
                 <div class="doc-kop">
-                    <div class="doc-logo">
-                        <img id="rpt-logo-kop" src="/static/images/logo_kop.png" alt="Logo instansi" data-hide-on-error="parent">
+                    <div class="doc-logo doc-logo--polda">
+                        <img id="rpt-logo-polda" src="/static/images/logo_polda.png" alt="Logo Polda Metro Jaya" width="65" height="88" data-hide-on-error="self">
                     </div>
                     <div class="doc-kop-text">
-                        <div class="l1">{{ ins.induk|default('Pemerintah Republik Indonesia') }}</div>
-                        <div class="l2">{{ ins.nama|default('Dinas Perhubungan & Keselamatan Jalan') }}</div>
-                        <div class="l3">{{ ins.unit|default('Unit Pelaksana Teknis Sistem Monitoring Kamera Cerdas (ALPR)') }}</div>
+                        <div class="l1">Kepala Kepolisian Negara Republik Indonesia</div>
+                        <div class="l2">Daerah Metropolitan Jakarta Raya</div>
+                        <div class="l3">Bidang Informasi dan Teknologi</div>
                         <div class="l4">
-                            {{ ins.alamat|default('Jl. Jenderal Sudirman No. 100, Kawasan Pemerintahan Terpadu • Telepon: (021) 555-0123') }}<br>
-                            {{ ins.kontak|default('Layanan Pengaduan & Informasi Elektronik • Website: https://alpr-monitoring.local') }}
+                            Jl. Jenderal Sudirman No.Kav. 55, RT.5/RW.3, Senayan, Kec. Kebayoran Baru,<br>
+                            Kota Jakarta Selatan, DKI Jakarta 12190
                         </div>
+                    </div>
+                    <div class="doc-logo doc-logo--tik">
+                        <img id="rpt-logo-tik" src="/static/images/logo_tik.png" alt="Logo TIK Polri" width="72" height="80" data-hide-on-error="self">
                     </div>
                 </div>
 
                 <div class="doc-title">
                     <h3 id="rpt-title">Surat bukti deteksi plat nomor kendaraan</h3>
-                    <p>Nomor registrasi: <strong id="rpt-doc-no">ALPR/2026/12/0001</strong></p>
+                    <p>Nomor: <strong id="rpt-doc-no">..../RKP-RANMOR/XII/2026</strong></p>
                 </div>
 
                 <p id="rpt-intro" class="doc-intro">
@@ -218,7 +222,7 @@
         const esc = (v) => ALPR.esc(v);
 
         const REPORT_TITLES = {
-            rekap_perlintasan: "Laporan rekapitulasi perlintasan kendaraan",
+            rekap_perlintasan: "Laporan rekapitulasi perlintasan data ranmor pada Mako Polda Metro Jaya",
             validasi_tinggi: "Laporan kendaraan dengan keyakinan tinggi",
             log_kamera: "Laporan log kamera aktif dan mati",
             statistik_jalur: "Laporan frekuensi dan plat unik per jalur",
@@ -267,6 +271,77 @@
                 </td></tr>`;
         }
         let activePdfFilename = "Laporan_ALPR.pdf";
+
+        // ---------- Penomoran laporan (urut per bulan, dari server) ----------
+        // Pratinjau hanya mengintip nomor berikutnya. Nomor baru dipakai saat Unduh PDF;
+        // unduh ulang dokumen yang sama memakai nomor yang sama.
+        const DOC_CODES = {
+            rekap_perlintasan: 'RKP-RANMOR',
+            validasi_tinggi: 'TINGGI',
+            log_kamera: 'KAMERA',
+            statistik_jalur: 'UNIK',
+            audit_sistem: 'AUDIT'
+        };
+        const BULAN_ROMAWI = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+        let docNumbering = null;   // { kode, seq, nomor, dipakai } untuk laporan yang sedang dibuka; null = surat satuan
+
+        function setModalMsg(text) {
+            const el = document.getElementById('modal-msg');
+            el.textContent = text || '';
+            el.classList.toggle('hidden', !text);
+        }
+
+        async function previewDocNumber(kode) {
+            const now = new Date();
+            docNumbering = { kode, seq: null, nomor: null, dipakai: false };
+            const el = document.getElementById('rpt-doc-no');
+            el.innerText = `..../${kode}/${BULAN_ROMAWI[now.getMonth()]}/${now.getFullYear()}`;
+            try {
+                const res = await fetch(`/api/report-number/next?kode=${encodeURIComponent(kode)}`);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                if (docNumbering && docNumbering.kode === kode && !docNumbering.dipakai) el.innerText = data.nomor;
+            } catch (err) {
+                console.error(err);   // nomor tetap "...." sampai diambil saat unduh / cetak
+            }
+        }
+
+        async function takeDocNumber() {
+            if (!docNumbering || docNumbering.dipakai) return true;
+            const res = await fetch('/api/report-number', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ kode: docNumbering.kode })
+            });
+            if (res.status === 401) {
+                window.location.href = '/login';
+                return false;
+            }
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            docNumbering.seq = data.seq;
+            docNumbering.nomor = data.nomor;
+            docNumbering.dipakai = true;
+            document.getElementById('rpt-doc-no').innerText = data.nomor;
+            activePdfFilename = activePdfFilename.replace(/\.pdf$/, `_No-${data.seq}.pdf`);
+            return true;
+        }
+
+        // Ambil nomor dulu, baru buat PDF. Tanpa nomor resmi, dokumen tidak dibuat.
+        async function withDocNumber(btn, action) {
+            setModalMsg('');
+            btn.disabled = true;
+            try {
+                if (!(await takeDocNumber())) return;
+            } catch (err) {
+                console.error(err);
+                setModalMsg('Nomor laporan tidak bisa diambil dari server. Periksa koneksi, lalu coba lagi.');
+                return;
+            } finally {
+                btn.disabled = false;
+            }
+            action();
+        }
         let lastSignature = null;
 
         function formatDateInput(d) {
@@ -420,7 +495,7 @@
             const now = new Date();
             const tglCetak = now.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
             const jamCetak = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' WIB';
-            document.getElementById('rpt-doc-no').innerText = docNo;
+            if (docNo !== null) document.getElementById('rpt-doc-no').innerText = docNo;
             document.getElementById('rpt-print-time').innerText = `${tglCetak}, ${jamCetak}`;
             document.getElementById('rpt-print-date').innerText = tglCetak;
         }
@@ -448,6 +523,10 @@
             const bulan = String(now.getMonth() + 1).padStart(2, '0');
             const docNo = `ALPR/${tahun}/${bulan}/${String(plate.id).padStart(4, '0')}`;
             setModalPrintMeta(docNo);
+            docNumbering = null;
+            setModalMsg('');
+            document.getElementById('modal-note').innerText = 'Kop surat, waktu cetak, dan tanda tangan sudah termasuk.';
+            document.getElementById('btn-print-report').classList.remove('hidden');
 
             document.getElementById('modal-toolbar-title').innerText = "Pratinjau surat bukti deteksi";
             document.getElementById('rpt-title').innerText = "Surat bukti deteksi plat nomor kendaraan";
@@ -500,18 +579,15 @@
             const tahun = now.getFullYear();
             const bulan = String(now.getMonth() + 1).padStart(2, '0');
             const tanggal = String(now.getDate()).padStart(2, '0');
-            const docCodes = {
-                rekap_perlintasan: 'REKAP',
-                validasi_tinggi: 'TINGGI',
-                log_kamera: 'KAMERA',
-                statistik_jalur: 'UNIK',
-                audit_sistem: 'AUDIT'
-            };
-            const docNo = `ALPR/${docCodes[reportType] || 'REKAP'}/${tahun}${bulan}${tanggal}`;
-            setModalPrintMeta(docNo);
+            setModalPrintMeta(null);
+            setModalMsg('');
+            previewDocNumber(DOC_CODES[reportType] || 'RKP-RANMOR');
+            document.getElementById('modal-note').innerText = 'Nomor laporan dipakai saat Unduh PDF. Untuk mencetak, buka file PDF yang diunduh.';
+            // Laporan bernomor hanya keluar sebagai PDF, supaya setiap nomor punya arsip file.
+            document.getElementById('btn-print-report').classList.add('hidden');
 
             const titleText = REPORT_TITLES[reportType] || "Laporan hasil deteksi kendaraan ALPR";
-            document.getElementById('modal-toolbar-title').innerText = "Pratinjau " + titleText.toLowerCase();
+            document.getElementById('modal-toolbar-title').innerText = "Pratinjau " + titleText.charAt(0).toLowerCase() + titleText.slice(1);
             document.getElementById('rpt-title').innerText = titleText;
             document.getElementById('rpt-intro').innerText = REPORT_INTROS[reportType] || "";
 
@@ -743,7 +819,7 @@
                 console.error("Error html2pdf:", err);
                 btn.innerHTML = originalContent;
                 btn.disabled = false;
-                window.print();   // cadangan: pakai Cetak / Simpan sebagai PDF dari browser
+                setModalMsg('PDF gagal dibuat. Tekan Unduh PDF lagi; nomor laporannya tetap sama.');
             });
         }
 
@@ -767,8 +843,8 @@
             btn.addEventListener('click', () => setDatePreset(btn.dataset.preset));
         });
         document.getElementById('btn-open-rekap').addEventListener('click', bukaLaporanRekap);
-        document.getElementById('btn-download-pdf').addEventListener('click', downloadAsPDF);
-        document.getElementById('btn-print-report').addEventListener('click', () => window.print());
+        document.getElementById('btn-download-pdf').addEventListener('click', (e) => withDocNumber(e.currentTarget, downloadAsPDF));
+        document.getElementById('btn-print-report').addEventListener('click', () => window.print());   // hanya tampil untuk surat satuan
         document.getElementById('btn-close-modal').addEventListener('click', tutupModalReport);
 
         document.getElementById('tbody-all').addEventListener('click', function(e) {

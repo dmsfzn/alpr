@@ -184,8 +184,7 @@ select.input { padding-right: 6px; }
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
-.brand-logo { height: 26px; width: auto; }
-.topbar .plate { font-size: 1.15rem; }
+.brand-logo { display: block; flex: none; width: 40px; height: 40px; object-fit: contain; }   /* logo_app.png, sumber 400x400 */
 .nav { display: flex; gap: 4px; height: 100%; overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .nav::-webkit-scrollbar { display: none; }
 .nav a {
@@ -347,20 +346,29 @@ select.input { padding-right: 6px; }
 .modal-bar .btn:not(.btn--primary) { color: #ecebe8; border-color: rgba(255, 255, 255, 0.22); }
 .modal-bar .btn:not(.btn--primary):hover { background: rgba(255, 255, 255, 0.08); }
 .modal-bar .btn--primary { background: #ecebe8; color: #111214; border-color: #ecebe8; }
+.modal-bar .modal-msg { flex-basis: 100%; color: #ff7b72; font-size: 13px; }
 
 /* ---------- Dokumen resmi (kertas) ---------- */
 .doc { background: #fff; color: #1b1b19; padding: 40px 44px; font-size: 14px; line-height: 1.6; }
-.doc-kop { display: flex; align-items: center; gap: 16px; padding-bottom: 12px; margin-bottom: 18px; border-bottom: 4px double #1b1b19; }
-.doc-logo { width: 80px; height: 80px; flex: none; display: flex; align-items: center; justify-content: center; }
-.doc-logo img { max-width: 80px; max-height: 80px; object-fit: contain; }
+/* Kop: logo Polda (kiri) | teks | logo TIK (kanan). Kolom logo sama lebar supaya teks tepat di tengah. */
+.doc-kop {
+    display: grid; grid-template-columns: 92px minmax(0, 1fr) 92px; align-items: center; gap: 16px;
+    padding-bottom: 12px; margin-bottom: 18px; border-bottom: 4px double #1b1b19;
+}
+.doc-logo { height: 92px; display: flex; align-items: center; justify-content: center; }
+.doc-logo img { display: block; width: auto; max-width: 100%; object-fit: contain; }
+.doc-logo--polda img { height: 88px; }   /* pita + perisai: lebih tinggi supaya perisainya setara */
+.doc-logo--tik img { height: 80px; }     /* perisai hitam pekat terlihat lebih berat, jadi sedikit lebih kecil */
 .doc-kop-text { flex: 1; text-align: center; line-height: 1.3; }
 .doc-kop-text .l1 { font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .doc-kop-text .l2 { font-size: 18px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
 .doc-kop-text .l3 { font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 .doc-kop-text .l4 { margin-top: 3px; font-size: 11px; color: #54534e; line-height: 1.4; }
 .doc-title { text-align: center; margin: 16px 0 14px; }
-.doc-title h3 { font-size: 16px; font-weight: 700; letter-spacing: 0.04em; text-decoration: underline; text-transform: uppercase; }
+.doc-title h3 { font-size: 16px; font-weight: 700; letter-spacing: 0.04em; text-decoration: underline; text-transform: uppercase; text-wrap: balance; }
 .doc-title p { margin-top: 4px; font-size: 13px; color: #54534e; }
+/* nomor dibaca utuh oleh html2pdf: tanpa angka tabular supaya tidak muncul spasi liar di PDF */
+#rpt-doc-no { font-variant-numeric: normal; white-space: nowrap; }
 .doc-intro { text-align: justify; font-size: 13px; margin-bottom: 14px; }
 
 .doc-single { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; margin: 14px 0; font-size: 13px; }
@@ -415,14 +423,14 @@ select.input { padding-right: 6px; }
 }
 
 .login-head {
-    display: flex; align-items: center; gap: 14px;
-    padding: 18px 28px;
+    display: flex; align-items: center; gap: 16px;
+    padding: 20px 28px;
     background: var(--card-head);
     border-bottom: 1px solid var(--line);
 }
-.login-logo { height: 32px; width: auto; }
-.login-head .plate { font-size: 1.35rem; }
-.login-name { font-size: 14px; font-weight: 700; color: var(--dim); line-height: 1.3; }
+.login-logo { display: block; flex: none; width: 88px; height: 88px; object-fit: contain; }
+.login-name { font-size: 14px; color: var(--dim); line-height: 1.35; }
+.login-name strong { display: block; font-size: 20px; color: var(--text); letter-spacing: 0.02em; }
 
 .login-body-inner { padding: 30px 28px 28px; }
 .login-body-inner h1 { font-size: 26px; line-height: 1.2; }
@@ -458,6 +466,7 @@ select.input { padding-right: 6px; }
 @media (max-width: 480px) {
     .login { justify-content: flex-start; padding: 16px 12px; }
     .login-head, .login-body-inner, .login-foot { padding-left: 20px; padding-right: 20px; }
+    .login-logo { width: 72px; height: 72px; }
 }
 
 /* ---------- Responsif ---------- */
@@ -486,10 +495,15 @@ select.input { padding-right: 6px; }
     /* target sentuh minimal 44px di HP */
     .btn, .btn--sm, .input, .seg button { min-height: 44px; }
     .brand { min-height: 44px; }
+    .brand-logo { width: 32px; height: 32px; }
     .table td > a { display: block; padding: 4px 0; }
     .table th, .table td { padding-left: 12px; padding-right: 12px; }
     .table { min-width: 680px; }
     .doc { padding: 24px 18px; }
+    .doc-kop { grid-template-columns: 52px minmax(0, 1fr) 52px; gap: 10px; }
+    .doc-logo { height: 56px; }
+    .doc-logo--polda img { height: 54px; }
+    .doc-logo--tik img { height: 48px; }
     .doc-single { grid-template-columns: 1fr; }
     .doc-summary { grid-template-columns: 1fr 1fr; }
 }
@@ -504,11 +518,15 @@ select.input { padding-right: 6px; }
     body * { visibility: hidden; }
     #report-printable-area, #report-printable-area * { visibility: visible; }
     #report-printable-area {
-        position: absolute; left: 0; top: 0; width: 100%; margin: 0; padding: 12mm 15mm;
+        position: absolute; left: 0; top: 0; width: 100%; margin: 0; padding: 4mm 6mm;
         background: #fff !important; color: #000 !important; box-shadow: none !important; border: 0 !important;
     }
     .modal { position: static; overflow: visible; padding: 0; }
     .modal::backdrop { display: none; }
     .no-print { display: none !important; }
+    .doc-kop { grid-template-columns: 80px minmax(0, 1fr) 80px; }
+    .doc-logo { height: 82px; }
+    .doc-logo--polda img { height: 78px; }
+    .doc-logo--tik img { height: 70px; }
     @page { size: A4 portrait; margin: 10mm; }
 }
