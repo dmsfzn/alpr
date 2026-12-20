@@ -297,7 +297,7 @@
             const now = new Date();
             docNumbering = { kode, seq: null, nomor: null, dipakai: false };
             const el = document.getElementById('rpt-doc-no');
-            el.innerText = `..../${kode}/${BULAN_ROMAWI[now.getMonth()]}/${now.getFullYear()}`;
+            el.innerText = `..../${String(now.getDate()).padStart(2, '0')}/${kode}/${BULAN_ROMAWI[now.getMonth()]}/${now.getFullYear()}`;
             try {
                 const res = await fetch(`/api/report-number/next?kode=${encodeURIComponent(kode)}`);
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);

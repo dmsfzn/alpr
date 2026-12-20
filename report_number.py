@@ -5,11 +5,10 @@ Nomor urut dihitung per kode laporan per bulan, dan kembali ke 1 setiap awal bul
 Nomor baru diambil (dipakai) saat operator menekan Unduh PDF.
 Pratinjau hanya mengintip nomor berikutnya tanpa memakainya.
 
-Contoh nomor: 3/20/12/RKP-RANMOR/XII/2026
-              ^  ^  ^  ^          ^   ^
-              |  |  |  kode       |   tahun
-              |  |  bulan         bulan (romawi)
-              |  tanggal
+Contoh nomor: 3/20/RKP-RANMOR/XII/2026
+              ^  ^  ^          ^   ^
+              |  |  kode       |   tahun
+              |  tanggal       bulan (romawi)
               urutan laporan bulan ini
 
 Pemasangan di web_dual_alpr.py (setelah `app` dan `DB_PATH` dibuat):
@@ -26,7 +25,7 @@ from datetime import datetime
 from flask import jsonify, request, session
 
 # Ubah di sini kalau susunan nomor perlu diganti.
-NUMBER_FORMAT = "{seq}/{tanggal:02d}/{bulan:02d}/{kode}/{romawi}/{tahun}"
+NUMBER_FORMAT = "{seq}/{tanggal:02d}/{kode}/{romawi}/{tahun}"
 
 ROMAWI = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"]
 KODE_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,23}$")
