@@ -206,7 +206,7 @@ class PlateEngine:
                     return cls(name, device=dev, force_download=True), dev
                 except Exception as e2:
                     last_err = e2
-        raise last_err
+        raise last_err if last_err is not None else RuntimeError(f"Gagal memuat model '{name}'")
 
     def variants(self, img, n):
         h, w = img.shape[:2]
