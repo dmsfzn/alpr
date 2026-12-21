@@ -253,10 +253,18 @@ class WebCameraWorker:
                     break
 
                 # Inferensi deteksi & tracking YOLO11
-                res = self.model.track(
-                    frame, persist=True, tracker="bytetrack.yaml",
-                    conf=0.25, iou=0.5, imgsz=640, verbose=False
-                )[0]
+                track_kwargs = {
+                    "persist": True,
+                    "tracker": "bytetrack.yaml",
+                    "conf": 0.25,
+                    "iou": 0.5,
+                    "imgsz": 640,
+                    "device": YOLO_DEVICE,
+                    "verbose": False,
+                }
+                if YOLO_HALF:
+                    track_kwargs["half"] = True
+                res = self.model.track(frame, **track_kwargs)[0]
 
                 boxes, confs, ids = plate_infer.extract(res)
                 col.update(idx, t, frame, boxes, confs, ids)
@@ -354,13 +362,56 @@ class WebCameraWorker:
 # ------------------------------------------------------------------------------
 # 3. GLOBAL WORKERS & INFERENCE ENGINE
 # ------------------------------------------------------------------------------
+def resolve_yolo_device():
+    """Pilih device YOLO otomatis (CUDA GPU -> MPS -> CPU) atau sesuai env ALPR_DEVICE."""
+    pref = os.environ.get("ALPR_DEVICE", "auto").strip().lower() or "auto"
+    try:
+        import torch
+        cuda_ok = torch.cuda.is_available()
+        mps_ok = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
+    except Exception:
+        torch = None
+        cuda_ok = False
+        mps_ok = False
+
+    if pref == "cpu":
+        return "cpu", False, "cpu"
+    if pref == "mps":
+        if mps_ok:
+            return "mps", False, "mps (Apple Silicon)"
+        print("[AI Server] MPS diminta tetapi tidak tersedia; fallback ke CPU.")
+        return "cpu", False, "cpu"
+    if pref.startswith("cuda") or pref.isdigit():
+        if cuda_ok:
+            idx = int(pref) if pref.isdigit() else (int(pref.split(":", 1)[1]) if ":" in pref else 0)
+            if idx < torch.cuda.device_count():
+                gpu_name = torch.cuda.get_device_name(idx)
+                return f"cuda:{idx}", True, f"cuda:{idx} ({gpu_name}, FP16)"
+            print(f"[AI Server] GPU index {idx} tidak ditemukan; fallback ke cuda:0.")
+            gpu_name = torch.cuda.get_device_name(0)
+            return "cuda:0", True, f"cuda:0 ({gpu_name}, FP16)"
+        print(f"[AI Server] CUDA diminta ({pref}) tetapi PyTorch CUDA tidak tersedia; fallback ke CPU.")
+        return "cpu", False, "cpu"
+
+    # mode auto
+    if cuda_ok:
+        gpu_name = torch.cuda.get_device_name(0)
+        return "cuda:0", True, f"cuda:0 ({gpu_name}, FP16)"
+    if mps_ok:
+        return "mps", False, "mps (Apple Silicon)"
+    return "cpu", False, "cpu"
+
+
 init_db()
+YOLO_DEVICE, YOLO_HALF, YOLO_DEVICE_LABEL = resolve_yolo_device()
 print(f"[AI Server] Memuat model YOLO11 dari: {MODEL_PATH}")
+print(f"[AI Server] Device YOLO: {YOLO_DEVICE_LABEL}")
 from ultralytics import YOLO
 yolo_model = YOLO(MODEL_PATH)
 
 print("[AI Server] Memuat engine OCR (Fast-Plate + RapidOCR)...")
 ocr_engines = [plate_ocr.PlateEngine(), plate_ocr.RapidEngine()]
+print(f"[AI Server] Device OCR: Fast-Plate={ocr_engines[0].device}, RapidOCR={ocr_engines[1].device}")
 ocr_executor = concurrent.futures.ThreadPoolExecutor(max_workers=3)
 
 # Dictionary kamera aktif

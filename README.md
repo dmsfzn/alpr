@@ -131,6 +131,8 @@ FLASK_DEBUG=false
 
 MODEL_PATH=best.pt
 DB_PATH=alpr_database.db
+# Perangkat inferensi YOLO & OCR: auto | cpu | cuda:0 | mps
+ALPR_DEVICE=auto
 
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=admin123
@@ -144,9 +146,25 @@ ADMIN_PASSWORD=admin123
 # ALPR_INSTANSI_TEMPAT=
 ```
 > **Catatan:**
+> - `ALPR_DEVICE=auto` otomatis memakai GPU CUDA (jika tersedia dan paket CUDA terpasang), Apple Silicon MPS, atau fallback ke CPU.
 > - `ADMIN_USERNAME` dan `ADMIN_PASSWORD` hanya dipakai saat pertama kali database dibuat (ketika user tersebut belum ada di tabel `users`).
 > - Jika file `best.pt` diletakkan di folder lain, ubah `MODEL_PATH` ke path lengkap file model tersebut.
 > - Jangan pernah meng-commit `.env` ke GitHub (sudah otomatis diabaikan oleh `.gitignore`).
+
+### (Opsional) Mengaktifkan Akselerasi GPU NVIDIA / CUDA
+Secara bawaan `pip install -r requirements.txt` memasang `torch` dan `onnxruntime` versi CPU agar kompatibel di semua komputer. Pada komputer yang memiliki **GPU NVIDIA + CUDA**, lakukan langkah tambahan berikut di dalam `.venv`:
+
+1. Ganti `onnxruntime` CPU dengan versi GPU:
+   ```powershell
+   pip uninstall -y onnxruntime
+   pip install onnxruntime-gpu
+   ```
+2. Pasang `torch` dan `torchvision` versi CUDA sesuai driver CUDA pada komputer tersebut (lihat perintah resmi di `https://pytorch.org/get-started/locally/`).
+3. Verifikasi deteksi GPU:
+   ```powershell
+   python -c "import torch, onnxruntime; print('CUDA:', torch.cuda.is_available(), '|', onnxruntime.get_available_providers())"
+   ```
+   Pastikan muncul `CUDA: True` dan `'CUDAExecutionProvider'` di daftar providers. Saat `python app.py` dijalankan dengan `ALPR_DEVICE=auto`, terminal akan menampilkan device aktif untuk YOLO dan OCR.
 
 ### Langkah 5 — Jalankan Aplikasi
 Pastikan `.venv` aktif, lalu jalankan:

@@ -21,6 +21,7 @@ Keluaran (di dalam folder --run):
 """
 import argparse
 import csv
+import os
 import re
 import shutil
 import sys
@@ -109,16 +110,40 @@ def normalize(raw):
 
 
 # ------------------------------------------------------------------ OCR
+def _detect_ort_cuda(device=None):
+    """Deteksi apakah ONNX Runtime mendukung CUDAExecutionProvider sesuai preferensi ALPR_DEVICE."""
+    pref = (device if device is not None else os.environ.get("ALPR_DEVICE", "auto")).strip().lower()
+    if pref in ("cpu", "mps"):
+        return False
+    try:
+        import onnxruntime
+        has_cuda = "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+    except Exception:
+        has_cuda = False
+    if not has_cuda and (pref.startswith("cuda") or pref.isdigit()):
+        print(f"[OCR] CUDA diminta ({pref}) tetapi CUDAExecutionProvider tidak tersedia; fallback ke CPU.")
+    return has_cuda
+
+
 class RapidEngine:
     family = "rapid"
     share = 1.0
 
-    def __init__(self):
+    def __init__(self, use_cuda=None):
         try:
             from rapidocr_onnxruntime import RapidOCR
         except ImportError:
             sys.exit("Paket OCR belum ada. Jalankan: pip install rapidocr-onnxruntime")
+        want_cuda = _detect_ort_cuda() if use_cuda is None else bool(use_cuda)
+        if want_cuda:
+            try:
+                self.ocr = RapidOCR(det_use_cuda=True, cls_use_cuda=True, rec_use_cuda=True)
+                self.device = "cuda"
+                return
+            except Exception as e:
+                print(f"[RapidOCR] Gagal inisialisasi CUDA ({e}); fallback ke CPU.")
         self.ocr = RapidOCR()
+        self.device = "cpu"
 
     def read(self, img):
         res, _ = self.ocr(img)
@@ -139,7 +164,7 @@ class PlateEngine:
     family = "plate"
     MODELS = (("plate-s", "cct-s-v2-global-model"), ("plate-xs", "cct-xs-v2-global-model"))
 
-    def __init__(self, models=None):
+    def __init__(self, models=None, device=None):
         try:
             from fast_plate_ocr import LicensePlateRecognizer
         except ImportError:
@@ -149,11 +174,14 @@ class PlateEngine:
             onnxruntime.set_default_logger_severity(3)
         except Exception:
             pass
+        target_device = device if device in ("cuda", "cpu") else ("cuda" if _detect_ort_cuda(device) else "cpu")
+        self.device = target_device
         self.models = []
         for tag, name in (models or self.MODELS):
             with _LOAD_LOCK:
                 try:
-                    rec = self._load(LicensePlateRecognizer, name)
+                    rec, used_device = self._load(LicensePlateRecognizer, name, target_device)
+                    self.device = used_device
                 except Exception as e:
                     cache = Path.home() / ".cache" / "fast-plate-ocr" / name
                     sys.exit(f"Gagal memuat model plat '{name}': {e}\n"
@@ -163,11 +191,22 @@ class PlateEngine:
         self.share = 1.0 / len(self.models)
 
     @staticmethod
-    def _load(cls, name):
-        try:
-            return cls(name, device="cpu")
-        except Exception:
-            return cls(name, device="cpu", force_download=True)
+    def _load(cls, name, device="cpu"):
+        candidates = ["cuda", "cpu"] if device == "cuda" else ["cpu"]
+        last_err = None
+        for dev in candidates:
+            try:
+                return cls(name, device=dev), dev
+            except Exception as e:
+                last_err = e
+                if dev == "cuda":
+                    print(f"[PlateOCR] Gagal memuat '{name}' di CUDA ({e}); mencoba fallback ke CPU.")
+                    continue
+                try:
+                    return cls(name, device=dev, force_download=True), dev
+                except Exception as e2:
+                    last_err = e2
+        raise last_err
 
     def variants(self, img, n):
         h, w = img.shape[:2]
