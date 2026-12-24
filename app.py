@@ -44,11 +44,7 @@ UPLOAD_DIR = BASE_DIR / "uploads"
 ALLOWED_VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
 db_lock = threading.Lock()
 
-<<<<<<< feat/kop-laporan
-# penomoran kop
-=======
 # Penomoran KOP
->>>>>>> main
 from report_number import init_report_number
 init_report_number(app, DB_PATH)
 
