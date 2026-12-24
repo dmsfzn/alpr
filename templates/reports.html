@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="id">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,6 +9,7 @@
     <script src="/static/js/alpr.js"></script>
     <script src="/static/js/html2pdf.bundle.min.js"></script>
 </head>
+
 <body class="theme-dark">
 
     {% include '_topbar.html' %}
@@ -22,7 +24,8 @@
 
         <header class="page-head">
             <h1>{{ report_title|default('Laporan deteksi') }}</h1>
-            <p class="muted" id="report-type-hint">{{ report_hint|default('Saring data per jenis kendaraan dan tanggal, lalu cetak atau unduh sebagai PDF.') }}</p>
+            <p class="muted" id="report-type-hint">{{ report_hint|default('Saring data per jenis kendaraan dan tanggal,
+                lalu cetak atau unduh sebagai PDF.') }}</p>
         </header>
 
         <!-- FILTER -->
@@ -41,9 +44,11 @@
                 </div>
 
                 <div class="field f-search">
-                    <label for="filter-search">{{ 'Cari kamera / status' if report_type == 'log_kamera' else 'Cari plat' }}</label>
+                    <label for="filter-search">{{ 'Cari kamera / status' if report_type == 'log_kamera' else 'Cari plat'
+                        }}</label>
                     <input type="text" id="filter-search" class="input"
-                           placeholder="{{ 'Contoh: AKTIF atau Kamera 1' if report_type == 'log_kamera' else 'Contoh: B1234' }}" autocomplete="off" spellcheck="false">
+                        placeholder="{{ 'Contoh: AKTIF atau Kamera 1' if report_type == 'log_kamera' else 'Contoh: B1234' }}"
+                        autocomplete="off" spellcheck="false">
                 </div>
 
                 <div class="field f-date">
@@ -71,7 +76,8 @@
         <section class="results card" aria-labelledby="h-results">
             <div class="results-head card-head">
                 <h2 id="h-results">{{ 'Log status kamera' if report_type == 'log_kamera' else 'Hasil deteksi' }}</h2>
-                <p><b id="count-total">0</b> {{ 'catatan' if report_type == 'log_kamera' else 'deteksi' }}: <b id="count-motor">0</b> motor, <b id="count-mobil">0</b> mobil</p>
+                <p><b id="count-total">0</b> {{ 'catatan' if report_type == 'log_kamera' else 'deteksi' }}: <b
+                        id="count-motor">0</b> motor, <b id="count-mobil">0</b> mobil</p>
             </div>
 
             <div class="table-wrap scroll-pane">
@@ -97,7 +103,10 @@
                         {% endif %}
                     </thead>
                     <tbody id="tbody-all">
-                        <tr><td colspan="{{ 5 if report_type == 'log_kamera' else 6 }}" class="empty">Memuat data...</td></tr>
+                        <tr>
+                            <td colspan="{{ 5 if report_type == 'log_kamera' else 6 }}" class="empty">Memuat data...
+                            </td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
@@ -126,8 +135,9 @@
             <div id="report-printable-area" class="doc">
 
                 <div class="doc-kop">
-                    <div class="doc-logo doc-logo--polda">
-                        <img id="rpt-logo-polda" src="/static/images/logo_polda.png" alt="Logo Polda Metro Jaya" width="65" height="88" data-hide-on-error="self">
+                    <div class="doc-logo doc-logo--tik">
+                        <img id="rpt-logo-tik" src="/static/images/logo_tik.png" alt="Logo TIK Polri" width="67"
+                            height="74" data-hide-on-error="self">
                     </div>
                     <div class="doc-kop-text">
                         <div class="l1">Kepala Kepolisian Negara Republik Indonesia</div>
@@ -138,8 +148,9 @@
                             Kota Jakarta Selatan, DKI Jakarta 12190
                         </div>
                     </div>
-                    <div class="doc-logo doc-logo--tik">
-                        <img id="rpt-logo-tik" src="/static/images/logo_tik.png" alt="Logo TIK Polri" width="72" height="80" data-hide-on-error="self">
+                    <div class="doc-logo doc-logo--polda">
+                        <img id="rpt-logo-polda" src="/static/images/logo_polda.png" alt="Logo Polda Metro Jaya"
+                            width="65" height="88" data-hide-on-error="self">
                     </div>
                 </div>
 
@@ -149,7 +160,9 @@
                 </div>
 
                 <p id="rpt-intro" class="doc-intro">
-                    Berdasarkan rekaman otomatis sistem kamera cerdas Automatic License Plate Recognition (ALPR) yang dilengkapi teknologi deteksi optik karakter dan kecerdasan buatan, dengan ini menerangkan secara resmi bahwa telah tercatat data perlintasan kendaraan bermotor sebagai berikut:
+                    Berdasarkan rekaman otomatis sistem kamera cerdas Automatic License Plate Recognition (ALPR) yang
+                    dilengkapi teknologi deteksi optik karakter dan kecerdasan buatan, dengan ini menerangkan secara
+                    resmi bahwa telah tercatat data perlintasan kendaraan bermotor sebagai berikut:
                 </p>
 
                 <!-- MODE SATUAN -->
@@ -157,12 +170,30 @@
                     <div class="doc-box">
                         <table class="doc-kv">
                             <tbody>
-                                <tr><th scope="row">Nomor plat</th><td class="doc-plate" id="rpt-plate">--</td></tr>
-                                <tr><th scope="row">Jenis kendaraan</th><td id="rpt-vehicle">--</td></tr>
-                                <tr><th scope="row">Waktu terdeteksi</th><td id="rpt-time">--</td></tr>
-                                <tr><th scope="row">Pos kamera</th><td id="rpt-camera">--</td></tr>
-                                <tr><th scope="row">Keyakinan AI (OCR)</th><td id="rpt-rel">--</td></tr>
-                                <tr><th scope="row">Status verifikasi</th><td id="rpt-status"><strong>--</strong></td></tr>
+                                <tr>
+                                    <th scope="row">Nomor plat</th>
+                                    <td class="doc-plate" id="rpt-plate">--</td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">Jenis kendaraan</th>
+                                    <td id="rpt-vehicle">--</td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">Waktu terdeteksi</th>
+                                    <td id="rpt-time">--</td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">Pos kamera</th>
+                                    <td id="rpt-camera">--</td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">Keyakinan AI (OCR)</th>
+                                    <td id="rpt-rel">--</td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">Status verifikasi</th>
+                                    <td id="rpt-status"><strong>--</strong></td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
@@ -180,10 +211,13 @@
                 <!-- MODE REKAPITULASI -->
                 <div id="rpt-batch-section" class="hidden">
                     <div id="rpt-batch-summary" class="doc-summary">
-                        <div><span id="rpt-sum-l1">Periode tanggal</span><strong id="rpt-sum-v1">Semua tanggal</strong></div>
-                        <div><span id="rpt-sum-l2">Kategori kendaraan</span><strong id="rpt-sum-v2">Motor & Mobil</strong></div>
+                        <div><span id="rpt-sum-l1">Periode tanggal</span><strong id="rpt-sum-v1">Semua tanggal</strong>
+                        </div>
+                        <div><span id="rpt-sum-l2">Kategori kendaraan</span><strong id="rpt-sum-v2">Motor &
+                                Mobil</strong></div>
                         <div><span id="rpt-sum-l3">Total kendaraan</span><strong id="rpt-sum-v3">0</strong></div>
-                        <div><span id="rpt-sum-l4">Rincian (motor / mobil)</span><strong id="rpt-sum-v4">0 / 0</strong></div>
+                        <div><span id="rpt-sum-l4">Rincian (motor / mobil)</span><strong id="rpt-sum-v4">0 / 0</strong>
+                        </div>
                     </div>
 
                     <div class="doc-table-wrap">
@@ -195,7 +229,9 @@
                 </div>
 
                 <p class="doc-note">
-                    <strong>Catatan:</strong> Dokumen ini diterbitkan otomatis oleh sistem pemantauan kamera dan bersumber dari basis data deteksi. Pembacaan plat oleh sistem dapat keliru; data berkeyakinan sedang atau rendah perlu diperiksa petugas sebelum dipakai sebagai dasar tindakan.
+                    <strong>Catatan:</strong> Dokumen ini diterbitkan otomatis oleh sistem pemantauan kamera dan
+                    bersumber dari basis data deteksi. Pembacaan plat oleh sistem dapat keliru; data berkeyakinan sedang
+                    atau rendah perlu diperiksa petugas sebelum dipakai sebagai dasar tindakan.
                 </p>
 
                 <div class="doc-sign">
@@ -819,17 +855,17 @@
         }
 
         const modalReport = document.getElementById('modal-report');
-        modalReport.addEventListener('click', function(e) {
+        modalReport.addEventListener('click', function (e) {
             if (e.target === modalReport) {
                 tutupModalReport();
             }
         });
-        modalReport.addEventListener('close', function() {
+        modalReport.addEventListener('close', function () {
             document.body.style.overflow = '';
         });
 
         document.getElementById('filter-search').addEventListener('input', scheduleSearch);
-        document.getElementById('filter-search').addEventListener('keydown', function(e) {
+        document.getElementById('filter-search').addEventListener('keydown', function (e) {
             if (e.key === 'Enter') applyFilters();
         });
         document.getElementById('filter-date-from').addEventListener('change', applyFilters);
@@ -841,7 +877,7 @@
         document.getElementById('btn-download-pdf').addEventListener('click', (e) => withDocNumber(e.currentTarget, downloadAsPDF));
         document.getElementById('btn-close-modal').addEventListener('click', tutupModalReport);
 
-        document.getElementById('tbody-all').addEventListener('click', function(e) {
+        document.getElementById('tbody-all').addEventListener('click', function (e) {
             const reportBtn = e.target.closest('[data-report-id]');
             if (reportBtn) {
                 bukaReportSatuan(Number(reportBtn.dataset.reportId));
@@ -856,4 +892,5 @@
         setInterval(applyFilters, 5000);
     </script>
 </body>
+
 </html>
