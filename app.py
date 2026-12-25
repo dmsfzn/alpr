@@ -19,6 +19,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 import cv2
 from dotenv import load_dotenv
@@ -29,6 +30,7 @@ from werkzeug.utils import secure_filename
 # Import modul ALPR yang sudah ada
 import plate_infer
 import plate_ocr
+import rtsp_proxy
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -480,6 +482,28 @@ def video_feed(cam_id):
     return Response(generate_mjpeg(cam_id),
                     mimetype='multipart/x-mixed-replace; boundary=frame')
 
+def normalize_rtsp_url(url):
+    """Encode username/password di URL RTSP agar karakter khusus (@ # / ? : %) terbaca benar.
+
+    Aman untuk URL yang password-nya sudah di-encode (tidak di-encode dua kali).
+    """
+    scheme, sep, rest = url.partition("://")
+    if not sep or scheme.lower() not in ("rtsp", "rtsps") or "@" not in rest:
+        return url
+    userinfo, _, address = rest.rpartition("@")
+    user, colon, password = userinfo.partition(":")
+    user = quote(unquote(user), safe="")
+    password = quote(unquote(password), safe="")
+    return f"{scheme}://{user}{colon}{password}@{address}"
+
+def describe_rtsp_login(url):
+    """Ringkasan login RTSP untuk log, tanpa menampilkan password."""
+    rest = url.partition("://")[2]
+    if "@" not in rest:
+        return "TANPA username/password"
+    user, _, password = rest.rpartition("@")[0].partition(":")
+    return f"user={unquote(user)}, password={len(unquote(password))} karakter"
+
 def _launch_camera_worker(cam_id, source, vehicle_type):
     """Menghentikan worker lama jika ada lalu memulai worker kamera/rekaman baru."""
     if cameras.get(cam_id) and cameras[cam_id].is_running:
@@ -510,6 +534,11 @@ def start_camera(cam_id):
         return jsonify({"status": "error", "message": "URL RTSP atau path rekaman tidak boleh kosong"}), 400
     if not plate_infer.is_stream(source) and not Path(source).is_file():
         return jsonify({"status": "error", "message": "File rekaman lokal tidak ditemukan"}), 400
+
+    if source.lower().startswith(("rtsp://", "rtsps://")):
+        source = normalize_rtsp_url(source)
+        print(f"[Kamera {cam_id}] Login RTSP: {describe_rtsp_login(source)}")
+        source = rtsp_proxy.local_url(source)  # hindari 401 karena FFmpeg tidak mendukung Digest SHA-256
 
     name = _launch_camera_worker(cam_id, source, data.get('vehicle_type'))
     return jsonify({"status": "ok", "message": f"{name} berhasil dimulai"})
