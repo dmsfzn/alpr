@@ -327,6 +327,48 @@ select.input { padding-right: 6px; }
 .thumb { display: block; max-width: none; width: 76px; height: 36px; object-fit: cover; border-radius: 3px; border: 1px solid var(--line); background: #050506; }
 .nophoto { color: var(--dim); }
 
+/* ---------- Tandai palsu ---------- */
+.btn--icon { width: 34px; padding: 0; color: var(--dim); }
+.btn--icon:hover { color: var(--bad-text); border-color: currentColor; }
+.btn--icon svg { display: block; width: 17px; height: 17px; }
+.row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
+.table .pick { width: 1px; padding-right: 0; }
+.pick label { display: flex; align-items: center; justify-content: center; width: 28px; height: 36px; margin-left: -6px; cursor: pointer; }
+.pick input { width: 17px; height: 17px; margin: 0; accent-color: var(--sodium); cursor: pointer; }
+.table tbody tr.is-picked { background: color-mix(in srgb, var(--sodium) 10%, transparent); }
+.table tr.is-marked .plate, .table tr.is-marked .thumb { opacity: 0.5; }
+.marked-note { display: block; color: var(--bad-text); font-weight: 700; font-size: 13px; }
+.marked-by { display: block; color: var(--dim); font-size: 13px; }
+
+.pick-bar { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 14px; }
+.pick-bar b { margin-right: 6px; }
+.notice {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
+    padding: 10px 20px; background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 14px;
+}
+
+.dialog {
+    width: min(460px, calc(100vw - 24px)); padding: 0; overflow: hidden;
+    background: var(--card); color: var(--text);
+    border: 1px solid var(--line); border-radius: var(--radius-card);
+}
+.dialog::backdrop { background: rgba(8, 8, 9, 0.72); }
+.dialog-body { display: flex; flex-direction: column; gap: 16px; padding: 18px 20px; max-height: 65vh; overflow-y: auto; }
+.dialog .card-foot { display: flex; justify-content: flex-end; gap: 8px; background: var(--card-head); }
+.mark-items { display: flex; flex-wrap: wrap; gap: 12px; }
+.mark-items li { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.mark-items img { width: 126px; height: 60px; object-fit: contain; background: #050506; border: 1px solid var(--line); border-radius: 4px; }
+.mark-items.is-single img { width: 260px; height: 110px; }
+.reasons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; border: 0; }
+.reasons legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 700; color: var(--dim); }
+.reasons label {
+    display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px;
+    border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer;
+}
+.reasons label:has(input:checked) { border-color: var(--sodium); background: color-mix(in srgb, var(--sodium) 10%, transparent); }
+.reasons input { width: 16px; height: 16px; margin: 0; accent-color: var(--sodium); }
+.dialog .alert { margin: 0; }
+
 /* ---------- Modal laporan ---------- */
 .modal {
     position: fixed; inset: 0; z-index: 50;
@@ -513,11 +555,14 @@ select.input { padding-right: 6px; }
     .f-actions .btn { flex: 1; }
     /* target sentuh minimal 44px di HP */
     .btn, .btn--sm, .input, .seg button { min-height: 44px; }
+    .btn--icon { width: 44px; }
+    .pick label { width: 44px; height: 44px; margin-left: -12px; }
+    .pick-bar { flex-basis: 100%; margin-left: 0; }
     .brand { min-height: 44px; }
     .brand-logo { width: 32px; height: 32px; }
     .table td > a { display: block; padding: 4px 0; }
     .table th, .table td { padding-left: 12px; padding-right: 12px; }
-    .table { min-width: 680px; }
+    .table { min-width: 760px; }
     .doc { padding: 24px 18px; }
     .doc-kop { grid-template-columns: 52px minmax(0, 1fr) 52px; gap: 10px; }
     .doc-logo { height: 56px; }

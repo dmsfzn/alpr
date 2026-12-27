@@ -11,7 +11,7 @@
     // "B1234XYZ" -> <span class="plate"><span>B</span> <span>1234</span> <span>XYZ</span></span>
     function plateHTML(text, size) {
         var raw = String(text == null ? '' : text).toUpperCase().replace(/[^A-Z0-9]/g, '');
-        var m = raw.match(/^([A-Z]{1,2})(\d{1,4})([A-Z]{0,3})$/);
+        var m = raw.match(/^([A-Z]{1,2})(\d{1,4})([A-Z]{0,3})$/) || raw.match(/^(\d{3,5})([IVXL]+)$/);   // plat umum, atau plat dinas Polri (14322-VII)
         var parts = m ? [m[1], m[2], m[3]].filter(Boolean) : [raw || '-'];
         return '<span class="plate plate--' + (size || 'md') + '">' +
             parts.map(function (p) { return '<span>' + esc(p) + '</span>'; }).join(' ') + '</span>';
@@ -32,6 +32,10 @@
     function confLabel(level) {
         return (CONF[level] || [null, level || '-'])[1];
     }
+
+    // Alasan penandaan palsu. Kuncinya harus sama dengan ALASAN_PALSU di app.py
+    var REASONS = { bukan_plat: 'Bukan plat', salah_baca: 'Salah baca', ganda: 'Ganda', luar_jalur: 'Di luar jalur' };
+    function reasonLabel(key) { return REASONS[key] || key || '-'; }
 
     // Tampilkan / sembunyikan peringatan #conn-alert saat API gagal / pulih.
     function setOnline(ok) {
@@ -58,7 +62,7 @@
 
     window.ALPR = {
         esc: esc, plateHTML: plateHTML, isMobil: isMobil, jenisLabel: jenisLabel,
-        confHTML: confHTML, confLabel: confLabel, setOnline: setOnline,
+        confHTML: confHTML, confLabel: confLabel, reasonLabel: reasonLabel, setOnline: setOnline,
         shortTime: shortTime, cropUrl: cropUrl
     };
 

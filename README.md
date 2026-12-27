@@ -9,8 +9,10 @@ Aplikasi web **Automatic License Plate Recognition (ALPR)** berbasis **Flask, YO
 | File / Folder | Fungsi |
 | :--- | :--- |
 | `app.py` | Server web Flask utama (autentikasi login, worker kamera RTSP, MJPEG stream, API, dan manajemen SQLite). |
-| `plate_infer.py` | Modul deteksi & tracking plat nomor menggunakan **YOLO11** (`best.pt`) dan **ByteTrack/BoT-SORT** untuk memilih crop plat terbaik. |
+| `plate_infer.py` | Modul deteksi & tracking plat nomor menggunakan **YOLO11** (`best.pt`) dan pelacak berbasis jarak & waktu (`PlateTracker`) untuk memilih crop plat terbaik. |
 | `plate_ocr.py` | Modul pembacaan teks plat menggunakan voting **fast-plate-ocr** + **RapidOCR** beserta normalisasi format plat Indonesia. |
+| `rtsp_proxy.py` | Perantara RTSP lokal agar kamera yang menawarkan Digest MD5 + SHA-256 tidak gagal login (401) di FFmpeg/OpenCV. |
+| `percepat_model.py` | Mengubah model YOLO ke OpenVINO agar deteksi lebih cepat di komputer tanpa GPU NVIDIA RTX. |
 | `templates/login.html` | Halaman login sebelum masuk ke sistem. |
 | `templates/index.html` | **Form 1 — Live Camera Monitoring**: menampilkan 2 layar live RTSP (Kamera 1 Motor & Kamera 2 Mobil) beserta ringkasan singkat hasil deteksi terbaru. |
 | `templates/reports.html` | **Halaman Laporan**: menampilkan 4 tab laporan terpisah (Rekap Perlintasan, Log Kamera, Frekuensi Plat, Audit Sistem) beserta generator cetak/PDF. |
@@ -35,7 +37,7 @@ Aplikasi web **Automatic License Plate Recognition (ALPR)** berbasis **Flask, YO
 3. **Deteksi, Tracking & OCR**:
    - Saat kendaraan melintas, `plate_infer.py` melacak kotak plat nomor dan mengambil beberapa *crop* terbaik.
    - Setelah plat selesai melintas, `plate_ocr.py` membaca teks melalui voting dua mesin OCR secara asinkron.
-   - Plat yang lolos format plat nomor Indonesia otomatis disimpan ke `alpr_database.db` (dilengkapi proteksi *anti-spam* 8 detik agar kendaraan yang berhenti tidak tercatat berulang).
+   - Plat yang lolos format plat umum Indonesia atau plat dinas Polri (contoh `14322-VII`) otomatis disimpan ke `alpr_database.db` (dilengkapi proteksi *anti-spam* 8 detik agar kendaraan yang berhenti tidak tercatat berulang).
 4. **Pemisahan Tampilan**:
    - **Halaman Live Camera (`/`)** fokus pada pemantauan video *real-time* dengan ringkasan singkat plat terbaru dan tombol navigasi ke halaman laporan.
    - **Halaman Hasil Deteksi & Laporan (`/reports`)** menampilkan tabel terpisah untuk Motor dan Mobil, filter tanggal, pencarian plat, serta pembuatan laporan resmi.
@@ -151,20 +153,34 @@ ADMIN_PASSWORD=admin123
 > - Jika file `best.pt` diletakkan di folder lain, ubah `MODEL_PATH` ke path lengkap file model tersebut.
 > - Jangan pernah meng-commit `.env` ke GitHub (sudah otomatis diabaikan oleh `.gitignore`).
 
-### (Opsional) Mengaktifkan Akselerasi GPU NVIDIA / CUDA
-Secara bawaan `pip install -r requirements.txt` memasang `torch` dan `onnxruntime` versi CPU agar kompatibel di semua komputer. Pada komputer yang memiliki **GPU NVIDIA + CUDA**, lakukan langkah tambahan berikut di dalam `.venv`:
+### Langkah 4b — Percepat Deteksi (pilih sesuai komputer)
+`pip install -r requirements.txt` di Windows memasang `torch` versi **CPU**, jadi GPU NVIDIA belum terpakai sebelum langkah ini dilakukan.
 
-1. Ganti `onnxruntime` CPU dengan versi GPU:
-   ```powershell
-   pip uninstall -y onnxruntime
-   pip install onnxruntime-gpu
-   ```
-2. Pasang `torch` dan `torchvision` versi CUDA sesuai driver CUDA pada komputer tersebut (lihat perintah resmi di `https://pytorch.org/get-started/locally/`).
-3. Verifikasi deteksi GPU:
-   ```powershell
-   python -c "import torch, onnxruntime; print('CUDA:', torch.cuda.is_available(), '|', onnxruntime.get_available_providers())"
-   ```
-   Pastikan muncul `CUDA: True` dan `'CUDAExecutionProvider'` di daftar providers. Saat `python app.py` dijalankan dengan `ALPR_DEVICE=auto`, terminal akan menampilkan device aktif untuk YOLO dan OCR.
+**A. Ada GPU NVIDIA RTX**
+```powershell
+pip uninstall -y torch torchvision
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```
+Hasilnya harus berakhiran `+cu128 True`. RTX seri 50 membutuhkan CUDA 12.8 ke atas.
+
+*(Opsional)* OCR juga bisa memakai GPU. Bila gagal, OCR otomatis kembali ke CPU:
+```powershell
+pip uninstall -y onnxruntime
+pip install onnxruntime-gpu
+```
+
+**B. Tanpa GPU RTX (CPU saja)**
+```powershell
+pip install openvino
+python percepat_model.py
+```
+Cukup dijalankan sekali. Ulangi setiap kali file model dilatih ulang atau diganti.
+
+Biarkan `ALPR_DEVICE=auto`. Perangkat yang dipakai YOLO dan OCR ditampilkan di terminal saat `python app.py` dijalankan.
+
+### Parameter Percobaan
+Semua parameter deteksi, pelacakan, OCR, dan penyimpanan (`ALPR_CONF`, `ALPR_IMGSZ`, `ALPR_TRACKER`, `ALPR_OCR_ENGINE`, dan lainnya) diatur di `.env`. Penjelasannya ada di `.env.example`. Nilai yang aktif ditampilkan di terminal saat aplikasi dijalankan. Bila `ALPR_IMGSZ` diubah, jalankan `percepat_model.py` lagi.
 
 ### Langkah 5 — Jalankan Aplikasi
 Pastikan `.venv` aktif, lalu jalankan:

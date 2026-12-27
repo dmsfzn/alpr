@@ -200,6 +200,60 @@ class StreamReader:
         self.thread.join(timeout=3)
 
 
+# ------------------------------------------------------------------ pelacak plat berbasis waktu
+class PlateTracker:
+    """Memberi ID pada tiap plat. Dirancang untuk FPS rendah (CPU).
+
+    ByteTrack mencocokkan plat lewat tumpang tindih kotak antar frame. Di FPS rendah plat sudah berpindah
+    jauh, jadi ID-nya tidak terbentuk. Pelacak ini memakai jarak, kecepatan, dan waktu sebenarnya.
+    Plat yang tiba-tiba muncul berlawanan dengan arah laju dianggap kendaraan BARU, bukan lanjutan yang lama.
+    """
+
+    def __init__(self, lost_sec=2.0, back_tol=0.8):
+        self.lost_sec, self.back_tol = lost_sec, back_tol
+        self.tracks, self.next_id = {}, 1
+
+    def _cost(self, tr, c, w, t):
+        dt = max(t - tr["t"], 1e-3)
+        ratio = w / tr["w"]
+        if not 0.4 <= ratio <= 2.5:
+            return None
+        mw, step = (w + tr["w"]) / 2, min(dt, 1.0)
+        travel = tr["c"] - tr["c0"]
+        dist = float(np.linalg.norm(travel))
+        if dist > mw and float(np.dot(c - tr["c"], travel / dist)) < -self.back_tol * mw:
+            return None                                   # mundur jauh = kendaraan berikutnya
+        d = float(np.linalg.norm(c - (tr["c"] + tr["v"] * step))) / mw
+        gate = 1.2 + 4.0 * step if tr["hits"] > 1 else 1.5 + 6.0 * step
+        return d if d <= gate else None
+
+    def update(self, t, boxes, confs=None):
+        self.tracks = {k: tr for k, tr in self.tracks.items() if t - tr["t"] <= self.lost_sec}
+        dets = [(np.array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], dtype=float), max(float(b[2] - b[0]), 1.0))
+                for b in boxes]
+        pairs = []
+        for i, (c, w) in enumerate(dets):
+            for k, tr in self.tracks.items():
+                cost = self._cost(tr, c, w, t)
+                if cost is not None:
+                    pairs.append((cost, i, k))
+        ids, used = [None] * len(dets), set()
+        for _, i, k in sorted(pairs):
+            if ids[i] is None and k not in used:
+                ids[i] = k
+                used.add(k)
+        for i, (c, w) in enumerate(dets):
+            tr = self.tracks.get(ids[i])
+            if tr is None:
+                ids[i], self.next_id = self.next_id, self.next_id + 1
+                self.tracks[ids[i]] = dict(c=c, c0=c, w=w, t=t, v=np.zeros(2), hits=1)
+                continue
+            v = (c - tr["c"]) / max(t - tr["t"], 1e-3)
+            tr["v"] = v if tr["hits"] == 1 else 0.6 * v + 0.4 * tr["v"]
+            tr.update(c=c, w=w, t=t, hits=tr["hits"] + 1)
+        return ids
+
+
 # ------------------------------------------------------------------ pengumpul crop terbaik per plat
 class Track:
     __slots__ = ("key", "ids", "first_frame", "last_frame", "first_t", "last_t", "hits", "crops", "last_box")
@@ -218,7 +272,7 @@ class PlateCollector:
                   "best_conf", "plate_w_px", "plate_h_px", "ocr_ready", "crop_path", "merged_ids", "crop_paths"]
 
     def __init__(self, out_dir, live, lost_sec=2.0, min_hits=3, min_plate_w=60, pad=0.1,
-                 merge_dist=1.0, contain_thr=0.75, topk=5, crop_gap=0.3, on_flush=None):
+                 merge_dist=1.0, contain_thr=0.75, topk=5, crop_gap=0.3, on_flush=None, on_drop=None):
         self.out_dir = Path(out_dir)
         self.crops_dir = self.out_dir / "crops"
         self.crops_dir.mkdir(parents=True, exist_ok=True)
@@ -227,6 +281,7 @@ class PlateCollector:
         self.merge_dist, self.contain_thr = merge_dist, contain_thr
         self.topk, self.crop_gap = max(1, topk), crop_gap
         self.on_flush = on_flush   # Hook callback ketika satu plat selesai di-flush
+        self.on_drop = on_drop     # Hook callback ketika satu plat dibuang: on_drop(track_id, alasan)
         self.tracks = {}          # key -> Track (key = ID tracker pertama yang membuat track itu)
         self.alias = {}           # ID tracker lain -> key track yang sama
         self.saved = self.ready = self.merged_count = 0
@@ -372,6 +427,8 @@ class PlateCollector:
         tr = self.tracks.pop(key)
         self.alias = {k: v for k, v in self.alias.items() if v != key}
         if tr.hits < self.min_hits or not tr.crops:   # deteksi sesaat = kemungkinan false positive
+            if self.on_drop:
+                self.on_drop(tr.ids[0], f"hanya terdeteksi {tr.hits}x (minimal {self.min_hits}x)")
             return
         crops = sorted(tr.crops, key=lambda c: -c[0])
         stamp = re.sub(r"[^0-9A-Za-z]+", "", fmt_time(tr.first_t, self.live))
@@ -396,6 +453,7 @@ class PlateCollector:
         # Panggil callback hook jika ada
         if self.on_flush:
             row_dict = dict(zip(self.CSV_HEADER, row))
+            row_dict["crop_times"] = [c[1] for c in crops]
             try:
                 self.on_flush(row_dict, paths)
             except Exception as e:

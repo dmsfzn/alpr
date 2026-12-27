@@ -326,6 +326,79 @@ def vote(readings):
                 summary=summary)
 
 
+# ------------------------------------------------------------------ plat dinas Polri: angka + kode Polda (romawi)
+def _roman(n):
+    out = ""
+    for v, r in ((40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        while n >= v:
+            out, n = out + r, n - v
+    return out
+
+
+DINAS_CODES = {_roman(n) for n in range(1, 41)}
+_DINAS_RAW = re.compile(r"^(\d{3,5})([A-Z][A-Z0-9]{0,5})$")
+# Huruf yang sering muncul saat OCR umum membaca angka romawi, mis. VII -> VM / VH / V11
+_TO_ROMAN = {"1": "I", "L": "I", "J": "I", "M": "II", "H": "II", "N": "II", "U": "II", "W": "VI", "Y": "V"}
+
+
+def parse_dinas(raw, codes=None):
+    """'14322VM' -> ('14322-VII', biaya_koreksi). None bila bukan pola plat dinas Polri."""
+    m = _DINAS_RAW.match(clean(raw))
+    if not m or m[1][0] == "0":
+        return None
+    kode, cost = m[2], 0
+    if kode not in DINAS_CODES:
+        out = ""
+        for ch in kode:
+            if ch in "IVX":
+                out += ch
+            elif ch in _TO_ROMAN:
+                out += _TO_ROMAN[ch]
+                cost += 1
+            else:
+                return None
+        kode = out
+    if kode not in DINAS_CODES or (codes and kode not in codes):
+        return None
+    return f"{m[1]}-{kode}", cost
+
+
+def vote_all(readings, dinas=True, codes=None):
+    """vote() untuk plat umum, ditambah plat dinas Polri. Dinas dipilih bila buktinya lebih kuat dan >= 2 bacaan cocok."""
+    umum = vote(readings)
+    if not dinas or not readings:
+        return umum
+    skor, jumlah, sumber, total = defaultdict(float), defaultdict(int), defaultdict(set), 0.0
+    bukti_umum = 0.0
+    for r in readings:
+        hasil = parse_dinas(r["raw"], codes)
+        if hasil is None:
+            total += r["w"]
+            if r["valid"]:
+                bukti_umum += r["w"]
+            continue
+        share = r["w"] / max(r["conf"] * (0.85 ** r["cost"]) * (1.0 if r["valid"] else 0.3), 1e-9)
+        w = r["conf"] * (0.85 ** hasil[1]) * share
+        total += w
+        skor[hasil[0]] += w
+        jumlah[hasil[0]] += 1
+        sumber[hasil[0]].add(r["crop"])
+    if not skor:
+        return umum
+    text = max(skor, key=skor.get)
+    if jumlah[text] < 2 or sum(skor.values()) <= bukti_umum:
+        return umum
+    agreement = skor[text] / max(total, 1e-9)
+    if agreement >= 0.6 and jumlah[text] >= 4 and len(sumber[text]) >= 3:
+        rel = "HIGH"
+    elif agreement >= 0.35:
+        rel = "MEDIUM"
+    else:
+        rel = "LOW"
+    return dict(text=text, valid=True, reliability=rel, agreement=agreement, n_readings=len(readings),
+                n_match=jumlah[text], evidence=skor[text], summary=umum["summary"] if umum else "", dinas=True)
+
+
 def lev(a, b):
     prev = list(range(len(b) + 1))
     for i, ca in enumerate(a, 1):

@@ -33,3 +33,6 @@ uploads/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Hasil percepat_model.py
+*_openvino_model/

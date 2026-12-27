@@ -14,14 +14,17 @@ Jalankan:
 
 import concurrent.futures
 import os
+import shutil
 import sqlite3
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, unquote
 
 import cv2
+import numpy as np
 from dotenv import load_dotenv
 from flask import Flask, render_template, Response, request, jsonify, send_file, redirect, url_for, session
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -33,7 +36,24 @@ import plate_ocr
 import rtsp_proxy
 
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+ENV_FILE = BASE_DIR / ".env"
+# override=True: isi .env selalu menang atas nilai lama yang masih tersimpan di terminal/IDE
+load_dotenv(ENV_FILE, override=True)
+
+
+def stop_if_already_running():
+    """Cegah app.py lama tetap melayani browser dengan pengaturan lama."""
+    import socket
+    port = int(os.environ.get("PORT", "5000"))
+    with socket.socket() as s:
+        s.settimeout(1)
+        if s.connect_ex(("127.0.0.1", port)) == 0:
+            raise SystemExit(f"\n[BERHENTI] Port {port} masih dipakai, kemungkinan app.py lama belum ditutup.\n"
+                             f"Tutup terminal lamanya dulu, lalu jalankan lagi.\n")
+
+
+if __name__ == "__main__" and not os.environ.get("WERKZEUG_RUN_MAIN"):
+    stop_if_already_running()
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "alpr_camera_security_secret_key_2026")
@@ -43,6 +63,113 @@ DEFAULT_MODEL_PATH = str(BASE_DIR / "best.pt") if (BASE_DIR / "best.pt").exists(
 MODEL_PATH = os.environ.get("MODEL_PATH", DEFAULT_MODEL_PATH)
 DB_PATH = os.environ.get("DB_PATH", "alpr_database.db")
 UPLOAD_DIR = BASE_DIR / "uploads"
+
+
+# ------------------------------------------------------------------------------
+# PARAMETER PERCOBAAN (atur di .env, lalu jalankan ulang app.py)
+# ------------------------------------------------------------------------------
+def env_number(name, default, low, high, kind=float):
+    raw = (os.environ.get(name) or str(default)).strip().replace(",", ".")
+    try:
+        value = kind(raw)
+        if low <= value <= high:
+            return value
+    except ValueError:
+        pass
+    print(f"[Konfigurasi] {name}={raw} tidak valid (harus {low} sampai {high}), memakai {default}")
+    return default
+
+
+def env_choice(name, default, choices):
+    raw = (os.environ.get(name) or default).strip().lower()
+    if raw in choices:
+        return raw
+    print(f"[Konfigurasi] {name}={raw} tidak valid (pilihan: {', '.join(choices)}), memakai {default}")
+    return default
+
+
+# Deteksi YOLO
+CONF = env_number("ALPR_CONF", 0.25, 0.01, 1)
+IOU = env_number("ALPR_IOU", 0.5, 0.01, 1)
+IMGSZ = env_number("ALPR_IMGSZ", 640, 160, 1920, int)
+if IMGSZ % 32:
+    IMGSZ = round(IMGSZ / 32) * 32
+    print(f"[Konfigurasi] ALPR_IMGSZ harus kelipatan 32, dibulatkan ke {IMGSZ}")
+# Pelacakan
+TRACKER = env_choice("ALPR_TRACKER", "bytetrack", ("jarak", "bytetrack", "botsort"))
+MIN_HITS = env_number("ALPR_MIN_HITS", 2, 1, 50, int)
+LOST_SEC = env_number("ALPR_LOST_SEC", 2.0, 0.2, 30)
+MERGE_DIST = env_number("ALPR_MERGE_DIST", 0.0 if TRACKER == "jarak" else 1.0, 0, 10)
+# OCR
+OCR_ENGINE = env_choice("ALPR_OCR_ENGINE", "both", ("both", "plate", "rapid"))
+OCR_CROPS = env_number("ALPR_OCR_CROPS", 5, 1, 20, int)
+OCR_VARIANTS = env_number("ALPR_OCR_VARIANTS", 3, 1, 3, int)
+OCR_MIN_CONF = env_number("ALPR_OCR_MIN_CONF", 0.2, 0, 1)
+OCR_WORKERS = env_number("ALPR_OCR_WORKERS", 3, 1, 8, int)
+# Penyimpanan
+MIN_AGREEMENT = env_number("ALPR_MIN_AGREEMENT", 0.20, 0, 1)
+DUPLICATE_SEC = env_number("ALPR_DUPLICATE_SEC", 8.0, 0, 3600)
+PLAT_DINAS = env_choice("ALPR_PLAT_DINAS", "on", ("on", "off")) == "on"
+DINAS_KODE = {k.strip().upper() for k in os.environ.get("ALPR_DINAS_KODE", "").split(",") if k.strip()}
+if DINAS_KODE - plate_ocr.DINAS_CODES:
+    print(f"[Konfigurasi] ALPR_DINAS_KODE tidak dikenal: {', '.join(sorted(DINAS_KODE - plate_ocr.DINAS_CODES))}")
+    DINAS_KODE &= plate_ocr.DINAS_CODES
+
+
+def read_area(name):
+    """Batas area baca dari .env: titik 'x,y' dalam persen lebar/tinggi gambar, dipisah spasi. Kosong = seluruh gambar."""
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return None
+    try:
+        points = [tuple(float(v) for v in p.split(",")) for p in raw.replace(";", " ").split()]
+        if len(points) >= 3 and all(len(p) == 2 and 0 <= p[0] <= 100 and 0 <= p[1] <= 100 for p in points):
+            return np.array(points, dtype=np.float32)
+    except ValueError:
+        pass
+    print(f"[Konfigurasi] {name} tidak valid (contoh: 30,25 65,30 60,100 0,100), memakai seluruh gambar")
+    return None
+
+
+AREAS = {1: read_area("ALPR_AREA_KAMERA1"), 2: read_area("ALPR_AREA_KAMERA2")}
+
+
+def area_pixels(area, frame):
+    h, w = frame.shape[:2]
+    return (area * np.array([w, h], dtype=np.float32) / 100).astype(np.int32)
+
+
+def keep_inside(area, frame, boxes, confs, ids):
+    """Buang deteksi yang titik tengahnya di luar area."""
+    poly = area_pixels(area, frame)
+    keep = [i for i, b in enumerate(boxes)
+            if cv2.pointPolygonTest(poly, (float(b[0] + b[2]) / 2, float(b[1] + b[3]) / 2), False) >= 0]
+    return [boxes[i] for i in keep], [confs[i] for i in keep], [ids[i] for i in keep]
+
+
+def config_lines():
+    area = ", ".join(f"kamera {k}=" + ("seluruh gambar" if a is None else " ".join(f"{x:g},{y:g}" for x, y in a))
+                     for k, a in AREAS.items())
+    return [
+        f"YOLO    : conf={CONF} iou={IOU} imgsz={IMGSZ}",
+        f"Pelacak : {TRACKER} min_hits={MIN_HITS} lost_sec={LOST_SEC} merge_dist={MERGE_DIST}",
+        f"OCR     : engine={OCR_ENGINE} crops={OCR_CROPS} variants={OCR_VARIANTS} "
+        f"min_conf={OCR_MIN_CONF} workers={OCR_WORKERS}",
+        f"Simpan  : min_agreement={MIN_AGREEMENT} duplicate_sec={DUPLICATE_SEC} "
+        f"plat_dinas={'on' if PLAT_DINAS else 'off'} kode={','.join(sorted(DINAS_KODE)) or 'semua'}",
+        f"Area    : {area}",
+    ]
+
+
+def print_config():
+    print(f"[Konfigurasi] File    : {ENV_FILE}" + ("" if ENV_FILE.is_file() else "  <-- TIDAK DITEMUKAN"))
+    print(f"[Konfigurasi] Database: {DB_PATH}")
+    for line in config_lines():
+        print(f"[Konfigurasi] {line}")
+
+
+def vote_plate(readings):
+    return plate_ocr.vote_all(readings, dinas=PLAT_DINAS, codes=DINAS_KODE)
 ALLOWED_VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
 db_lock = threading.Lock()
 
@@ -87,6 +214,23 @@ def init_db():
             c.execute("ALTER TABLE log_plat ADD COLUMN jenis_kendaraan TEXT DEFAULT 'motor'")
             c.execute("UPDATE log_plat SET jenis_kendaraan = 'mobil' WHERE kamera_sumber LIKE '%Kamera 2%' OR LOWER(kamera_sumber) LIKE '%mobil%'")
             c.execute("UPDATE log_plat SET jenis_kendaraan = 'motor' WHERE jenis_kendaraan IS NULL OR kamera_sumber LIKE '%Kamera 1%' OR LOWER(kamera_sumber) LIKE '%motor%'")
+
+        # Verifikasi operator: catatan yang ditandai palsu disembunyikan, tidak dihapus
+        for kolom in ("ditandai_alasan TEXT", "ditandai_oleh TEXT", "ditandai_pada TIMESTAMP"):
+            if kolom.split()[0] not in cols:
+                c.execute(f"ALTER TABLE log_plat ADD COLUMN {kolom}")
+        c.execute("CREATE VIEW IF NOT EXISTS plat_aktif AS SELECT * FROM log_plat WHERE ditandai_pada IS NULL")
+        # Riwayat penandaan: hanya bertambah, tidak pernah diubah
+        c.execute("""
+        CREATE TABLE IF NOT EXISTS log_verifikasi (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            plat_id INTEGER NOT NULL,
+            aksi TEXT NOT NULL,
+            alasan TEXT DEFAULT '',
+            oleh TEXT NOT NULL,
+            waktu TIMESTAMP NOT NULL
+        )
+        """)
 
         c.execute("CREATE INDEX IF NOT EXISTS idx_plat ON log_plat (nomor_plat)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_waktu ON log_plat (waktu_terdeteksi)")
@@ -183,6 +327,39 @@ def save_camera_log(cam_id, kamera_sumber, jenis_kendaraan, status, keterangan="
 # ------------------------------------------------------------------------------
 # 2. WORKER KAMERA RTSP DENGAN ENCODING MJPEG STREAM
 # ------------------------------------------------------------------------------
+class SpeedMeter:
+    """Mengukur kecepatan terkini: FPS, lama deteksi, dan lama menunggu frame dari kamera."""
+
+    def __init__(self, window=5.0):
+        self.window = window
+        self.items = deque()      # (waktu frame tiba, detik menunggu, detik deteksi)
+        self.last_done = None
+        self.arrived = None
+        self.waited = 0.0
+
+    def frame_arrived(self):
+        self.arrived = time.perf_counter()
+        self.waited = self.arrived - self.last_done if self.last_done else 0.0
+
+    def detect_done(self):
+        self.items.append((self.arrived, self.waited, time.perf_counter() - self.arrived))
+        while len(self.items) > 2 and self.arrived - self.items[0][0] > self.window:
+            self.items.popleft()
+
+    def frame_done(self):
+        self.last_done = time.perf_counter()
+
+    def fps(self):
+        if len(self.items) < 2:
+            return 0.0
+        return (len(self.items) - 1) / max(self.items[-1][0] - self.items[0][0], 1e-5)
+
+    def summary(self):
+        n = max(len(self.items), 1)
+        wait = sum(i[1] for i in self.items) / n * 1000
+        detect = sum(i[2] for i in self.items) / n * 1000
+        return f"{self.fps():.1f} FPS | deteksi {detect:.0f} ms | menunggu kamera {wait:.0f} ms"
+
 class WebCameraWorker:
     def __init__(self, cam_id, name, rtsp_url, model, ocr_engines, ocr_executor, vehicle_type="motor"):
         self.cam_id = cam_id
@@ -226,15 +403,26 @@ class WebCameraWorker:
         out_dir = Path("plate_out") / f"cam_{self.cam_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         out_dir.mkdir(parents=True, exist_ok=True)
 
+        # Simpan pengaturan bersama hasilnya, supaya tiap percobaan jelas memakai nilai apa
+        sumber = "kamera RTSP" if self.is_live else Path(self.rtsp_url).name
+        (out_dir / "konfigurasi.txt").write_text(
+            "\n".join([f"Sumber  : {sumber}", f"Database: {DB_PATH}", f"Model   : {MODEL_PATH} ({DEVICE})",
+                       *config_lines()]) + "\n", encoding="utf-8")
+
         col = plate_infer.PlateCollector(
-            out_dir, live=self.is_live, lost_sec=2.0, min_hits=3, min_plate_w=50,
-            pad=0.1, merge_dist=1.0, topk=5, crop_gap=0.3,
-            on_flush=self._on_plate_flush
+            out_dir, live=self.is_live, lost_sec=LOST_SEC, min_hits=MIN_HITS, min_plate_w=50,
+            pad=0.1, merge_dist=MERGE_DIST, topk=OCR_CROPS, crop_gap=0.3,
+            on_flush=self._on_plate_flush, on_drop=self._log_drop
         )
+        # Pelacak sendiri per kamera: tahan FPS rendah, ID tidak tercampur antar kamera
+        area = AREAS.get(self.cam_id)
+
+        tracker = plate_infer.PlateTracker(lost_sec=LOST_SEC) if TRACKER == "jarak" else None
 
         reader = None
-        t0 = time.time()
-        frame_count = 0
+        # FPS & waktu proses dihitung dari frame dalam 5 detik terakhir
+        meter = SpeedMeter(window=5.0)
+        last_report = time.perf_counter()
 
         try:
             if self.is_live:
@@ -248,37 +436,42 @@ class WebCameraWorker:
                     f"Pemutaran rekaman dimulai: {Path(self.rtsp_url).name}"
                 )
                 frame_interval = 1.0 / min(max(reader.fps, 1.0), 30.0)
+                if TRACKER != "jarak" and reader.fps < 15:
+                    print(f"[{self.name}] PERINGATAN: rekaman hanya {reader.fps:.0f} FPS. {TRACKER} butuh FPS lebih "
+                          f"tinggi, banyak plat bisa hilang. Pakai rekaman FPS asli atau ALPR_TRACKER=jarak")
 
             for idx, t, frame in reader.frames():
                 loop_start = time.time()
                 if not self.is_running:
                     break
+                meter.frame_arrived()
 
                 # Inferensi deteksi & tracking YOLO11
-                track_kwargs = {
-                    "persist": True,
-                    "tracker": "bytetrack.yaml",
-                    "conf": 0.25,
-                    "iou": 0.5,
-                    "imgsz": 640,
-                    "device": YOLO_DEVICE,
-                    "verbose": False,
-                }
-                if YOLO_HALF:
-                    track_kwargs["half"] = True
-                res = self.model.track(frame, **track_kwargs)[0]
+                opts = dict(conf=CONF, iou=IOU, imgsz=IMGSZ, device=DEVICE, verbose=False, **PREDICT_EXTRA)
+                if tracker is None:
+                    res = self.model.track(frame, persist=True, tracker=f"{TRACKER}.yaml", **opts)[0]
+                else:
+                    res = self.model.predict(frame, **opts)[0]
+                meter.detect_done()
 
                 boxes, confs, ids = plate_infer.extract(res)
+                if area is not None:
+                    boxes, confs, ids = keep_inside(area, frame, boxes, confs, ids)
+                if tracker is not None:
+                    ids = tracker.update(t, boxes, confs)
                 col.update(idx, t, frame, boxes, confs, ids)
 
                 # Gambar bounding box & ID
                 annotated = frame.copy()
+                if area is not None:
+                    cv2.polylines(annotated, [area_pixels(area, frame)], True, (255, 200, 0), 2, cv2.LINE_AA)
                 plate_infer.draw(annotated, boxes, confs, ids)
 
                 # Hitung FPS
-                frame_count += 1
-                el = max(time.time() - t0, 1e-5)
-                self.fps = frame_count / el
+                self.fps = meter.fps()
+                if time.perf_counter() - last_report >= 10:
+                    last_report = time.perf_counter()
+                    print(f"[{self.name}] {meter.summary()}")
 
                 # Label kamera & FPS
                 cv2.putText(annotated, f"{self.name} | {self.fps:.1f} FPS", (10, 30),
@@ -300,6 +493,7 @@ class WebCameraWorker:
                     elapsed_step = time.time() - loop_start
                     if elapsed_step < frame_interval:
                         time.sleep(frame_interval - elapsed_step)
+                meter.frame_done()
 
         except Exception as e:
             if not self.stop_reason:
@@ -318,103 +512,171 @@ class WebCameraWorker:
         """Dijalankan saat motor selesai melintas -> kirim ke task OCR async."""
         self.ocr_executor.submit(self._async_ocr_task, row_dict, crop_paths)
 
+    def _log_drop(self, track_id, reason):
+        print(f"[{self.name}] Plat #{track_id} TIDAK disimpan: {reason}")
+
     def _async_ocr_task(self, row_dict, crop_paths):
         try:
-            readings = plate_ocr.read_crops(self.ocr_engines, crop_paths, nvar=3, min_conf=0.2)
-            res = plate_ocr.vote(readings)
-            if not res or not res["text"]:
-                return
-
-            plat_text = res["text"]
-            reliability = res["reliability"]
-            agreement = round(res["agreement"], 2)
-            valid = res["valid"]
-            best_crop = crop_paths[0] if crop_paths else ""
-            track_id = row_dict["track_id"]
-            waktu_str = row_dict["first_time"] if self.is_live else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-            # Filter format plat nomor Indonesia
-            if not valid:
-                return
-
-            # Anti-spam (jangan simpan plat yang sama dalam rentang 8 detik)
-            now = time.time()
-            if plat_text in self.recent_plates and (now - self.recent_plates[plat_text]) < 8.0:
-                return
-            self.recent_plates[plat_text] = now
-
-            # Simpan ke Database SQLite
-            data = {
-                "nomor_plat": plat_text,
-                "keyakinan": reliability,
-                "kesepakatan": agreement,
-                "waktu": waktu_str,
-                "foto_crop": best_crop,
-                "kamera": self.name,
-                "track_id": track_id,
-                "jenis_kendaraan": self.vehicle_type
-            }
-            save_to_db(data)
-            print(f"[{self.name}] Plat Tersimpan di DB: {plat_text} ({reliability})")
-
+            readings = plate_ocr.read_crops(self.ocr_engines, crop_paths, nvar=OCR_VARIANTS, min_conf=OCR_MIN_CONF)
+            groups = split_vehicles(readings, crop_paths, row_dict.get("crop_times"))
+            if len(groups) > 1:
+                print(f"[{self.name}] Plat #{row_dict['track_id']} berisi {len(groups)} kendaraan, dipisah")
+            for n, (group_readings, group_paths, first_t) in enumerate(groups):
+                waktu = row_dict["first_time"]
+                if n > 0 and self.is_live:
+                    waktu = plate_infer.fmt_time(first_t, True)
+                self._save_vehicle(row_dict["track_id"], waktu, group_readings, group_paths)
         except Exception as e:
             print(f"[OCR Error {self.name}]: {e}")
+
+    def _save_vehicle(self, track_id, waktu, readings, crop_paths):
+        res = vote_plate(readings)
+        if not res or not res["text"]:
+            self._log_drop(track_id, "tulisan tidak terbaca OCR")
+            return
+        plat_text = res["text"]
+
+        # Filter format plat nomor Indonesia
+        if not res["valid"]:
+            self._log_drop(track_id, f"format tidak sesuai plat Indonesia ({plat_text})")
+            return
+
+        # Buang bacaan kacau: mesin OCR hampir tidak sepakat satu sama lain
+        if res["agreement"] < MIN_AGREEMENT:
+            foto = crop_paths[0] if crop_paths else "-"
+            self._log_drop(track_id, f"bacaan tidak meyakinkan ({plat_text}, {res['agreement']:.0%}), foto: {foto}")
+            return
+
+        # Anti-spam (jangan simpan plat yang sama dalam rentang ALPR_DUPLICATE_SEC)
+        now = time.time()
+        if now - self.recent_plates.get(plat_text, 0) < DUPLICATE_SEC:
+            self._log_drop(track_id, f"{plat_text} baru saja disimpan (< {DUPLICATE_SEC:g} detik)")
+            return
+        self.recent_plates[plat_text] = now
+
+        save_to_db({
+            "nomor_plat": plat_text,
+            "keyakinan": res["reliability"],
+            "kesepakatan": round(res["agreement"], 2),
+            "waktu": waktu if self.is_live else datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "foto_crop": crop_paths[0] if crop_paths else "",
+            "kamera": self.name,
+            "track_id": track_id,
+            "jenis_kendaraan": self.vehicle_type
+        })
+        print(f"[{self.name}] Plat Tersimpan di DB: {plat_text} ({res['reliability']})")
+
+
+def split_vehicles(readings, crop_paths, crop_times=None):
+    """Pisahkan crop bila satu track ternyata berisi dua kendaraan berurutan.
+
+    Dipisah hanya bila yakin: teks valid berbeda >= 3 karakter, tiap kelompok punya >= 2 crop,
+    dan waktunya berurutan (tidak berselang-seling). Selain itu dianggap satu kendaraan.
+    Hasil: daftar (readings, crop_paths, waktu_pertama).
+    """
+    single = [(readings, crop_paths, min(crop_times) if crop_times else None)]
+    if not crop_times or len(crop_times) != len(crop_paths) or len(crop_paths) < 4:
+        return single
+
+    groups = []      # kelompok berurutan menurut waktu: {"text", "paths", "times"}
+    for t, path in sorted(zip(crop_times, crop_paths)):
+        res = vote_plate([r for r in readings if r["crop"] == str(path)])
+        if not res or not res["valid"]:
+            continue
+        if groups and plate_ocr.lev(groups[-1]["text"], res["text"]) < 3:
+            groups[-1]["paths"].append(path)
+            groups[-1]["times"].append(t)
+        else:
+            groups.append({"text": res["text"], "paths": [path], "times": [t]})
+
+    if len(groups) != 2 or any(len(g["paths"]) < 2 for g in groups):
+        return single
+    out = []
+    for g in groups:
+        ordered = [p for p in crop_paths if p in g["paths"]]     # urutan terbaik dulu
+        out.append(([r for r in readings if r["crop"] in {str(p) for p in ordered}], ordered, min(g["times"])))
+    return out
 
 
 # ------------------------------------------------------------------------------
 # 3. GLOBAL WORKERS & INFERENCE ENGINE
 # ------------------------------------------------------------------------------
-def resolve_yolo_device():
-    """Pilih device YOLO otomatis (CUDA GPU -> MPS -> CPU) atau sesuai env ALPR_DEVICE."""
-    pref = os.environ.get("ALPR_DEVICE", "auto").strip().lower() or "auto"
+def _device_works(device):
+    """Coba hitungan kecil di perangkat. is_available() saja tidak cukup: PyTorch bisa tidak mendukung GPU-nya."""
+    import torch
     try:
-        import torch
-        cuda_ok = torch.cuda.is_available()
-        mps_ok = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
-    except Exception:
-        torch = None
-        cuda_ok = False
-        mps_ok = False
+        x = torch.rand(1, 3, 32, 32, device=device)
+        torch.nn.functional.conv2d(x, torch.rand(4, 3, 3, 3, device=device)).sum().item()
+        return True
+    except Exception as e:
+        print(f"[AI Server] {device} gagal dipakai: {(str(e) or type(e).__name__).splitlines()[0]}")
+        return False
 
-    if pref == "cpu":
-        return "cpu", False, "cpu"
-    if pref == "mps":
-        if mps_ok:
-            return "mps", False, "mps (Apple Silicon)"
-        print("[AI Server] MPS diminta tetapi tidak tersedia; fallback ke CPU.")
-        return "cpu", False, "cpu"
-    if pref.startswith("cuda") or pref.isdigit():
-        if cuda_ok:
-            idx = int(pref) if pref.isdigit() else (int(pref.split(":", 1)[1]) if ":" in pref else 0)
-            if idx < torch.cuda.device_count():
-                gpu_name = torch.cuda.get_device_name(idx)
-                return f"cuda:{idx}", True, f"cuda:{idx} ({gpu_name}, FP16)"
-            print(f"[AI Server] GPU index {idx} tidak ditemukan; fallback ke cuda:0.")
-            gpu_name = torch.cuda.get_device_name(0)
-            return "cuda:0", True, f"cuda:0 ({gpu_name}, FP16)"
-        print(f"[AI Server] CUDA diminta ({pref}) tetapi PyTorch CUDA tidak tersedia; fallback ke CPU.")
-        return "cpu", False, "cpu"
 
-    # mode auto
-    if cuda_ok:
-        gpu_name = torch.cuda.get_device_name(0)
-        return "cuda:0", True, f"cuda:0 ({gpu_name}, FP16)"
-    if mps_ok:
-        return "mps", False, "mps (Apple Silicon)"
-    return "cpu", False, "cpu"
+def pick_device(model_path, wanted="auto"):
+    """Pilih perangkat sesuai ALPR_DEVICE (auto | cpu | cuda:0 | 0 | mps). Hasil: (device, path_model)."""
+    import torch
+    wanted = (wanted or "auto").strip().lower()
+    if wanted.isdigit():
+        wanted = f"cuda:{wanted}"
+    openvino_dir = Path(model_path).with_name(Path(model_path).stem + "_openvino_model")
+    has_openvino = str(model_path).endswith(".pt") and openvino_dir.is_dir()
+    if has_openvino:
+        try:
+            import yaml
+            size = yaml.safe_load((openvino_dir / "metadata.yaml").read_text(encoding="utf-8"))["imgsz"]
+            size = max(size) if isinstance(size, (list, tuple)) else size
+        except Exception:
+            size = None
+        if size != IMGSZ:
+            print(f"[AI Server] Model OpenVINO dibuat untuk imgsz {size}, bukan {IMGSZ}. Jalankan percepat_model.py "
+                  f"lagi bila ingin memakainya")
+            has_openvino = False
+
+    if wanted == "auto":
+        if torch.cuda.is_available():
+            gpu = torch.cuda.get_device_properties(0)
+            if has_openvino and gpu.total_memory < 3.5e9:
+                print(f"[AI Server] {gpu.name} memorinya kecil, OpenVINO di CPU diutamakan "
+                      f"(isi ALPR_DEVICE=cuda:0 untuk memaksa GPU)")
+            elif _device_works("cuda:0"):
+                print(f"[AI Server] Memakai GPU: {gpu.name}")
+                return "cuda:0", model_path
+        elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available() and _device_works("mps"):
+            print("[AI Server] Memakai GPU Apple Silicon (MPS)")
+            return "mps", model_path
+        elif shutil.which("nvidia-smi"):
+            if torch.version.cuda is None:
+                print(f"[AI Server] Ada GPU NVIDIA, tapi PyTorch {torch.__version__} adalah versi CPU")
+            else:
+                print("[AI Server] Ada GPU NVIDIA, tapi tidak terbaca PyTorch. Coba perbarui driver NVIDIA")
+    elif wanted != "cpu":
+        if _device_works(wanted):
+            print(f"[AI Server] Memakai {wanted} (dari ALPR_DEVICE)")
+            return wanted, model_path
+        print(f"[AI Server] ALPR_DEVICE={wanted} tidak bisa dipakai, pindah ke CPU")
+
+    # Di CPU, versi OpenVINO (hasil percepat_model.py) lebih cepat bila tersedia
+    print("[AI Server] Memakai CPU" + (" (OpenVINO)" if has_openvino else ""))
+    return "cpu", str(openvino_dir) if has_openvino else model_path
 
 
 init_db()
-YOLO_DEVICE, YOLO_HALF, YOLO_DEVICE_LABEL = resolve_yolo_device()
+DEVICE, MODEL_PATH = pick_device(MODEL_PATH, os.environ.get("ALPR_DEVICE", "auto"))
+PREDICT_EXTRA = {"half": True} if DEVICE.startswith("cuda") else {}   # FP16: lebih cepat di GPU NVIDIA
 print(f"[AI Server] Memuat model YOLO11 dari: {MODEL_PATH}")
-print(f"[AI Server] Device YOLO: {YOLO_DEVICE_LABEL}")
 from ultralytics import YOLO
-yolo_model = YOLO(MODEL_PATH)
+yolo_model = YOLO(MODEL_PATH, task="detect")
 
 print("[AI Server] Memuat engine OCR (Fast-Plate + RapidOCR)...")
-ocr_engines = [plate_ocr.PlateEngine(), plate_ocr.RapidEngine()]
-print(f"[AI Server] Device OCR: Fast-Plate={ocr_engines[0].device}, RapidOCR={ocr_engines[1].device}")
-ocr_executor = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+ocr_engines = []
+if OCR_ENGINE in ("both", "plate"):
+    ocr_engines.append(plate_ocr.PlateEngine())
+if OCR_ENGINE in ("both", "rapid"):
+    ocr_engines.append(plate_ocr.RapidEngine())
+print("[AI Server] Device OCR: " + ", ".join(f"{e.family}={e.device}" for e in ocr_engines))
+print_config()
+ocr_executor = concurrent.futures.ThreadPoolExecutor(max_workers=OCR_WORKERS)
 
 # Dictionary kamera aktif
 cameras = {
@@ -493,7 +755,7 @@ REPORT_TYPES = {
     },
     'audit_sistem': {
         'title': 'Audit log teknis sistem',
-        'hint': 'Detail teknis: ID record, track ID, skor voting OCR, dan nama file crop.'
+        'hint': 'Detail teknis: ID record, track ID, skor voting OCR, nama file crop, dan catatan yang ditandai palsu.'
     }
 }
 
@@ -567,7 +829,8 @@ def _launch_camera_worker(cam_id, source, vehicle_type):
         cam_id=cam_id,
         name=name,
         rtsp_url=source,
-        model=yolo_model,
+        # ByteTrack/BoT-SORT menyimpan ID di dalam model, jadi tiap kamera butuh model sendiri
+        model=yolo_model if TRACKER == "jarak" else YOLO(MODEL_PATH, task="detect"),
         ocr_engines=ocr_engines,
         ocr_executor=ocr_executor,
         vehicle_type=vtype
@@ -646,7 +909,9 @@ def get_plates():
     except ValueError:
         limit = 200
 
-    clauses = ["1=1"]
+    # aktif = bawaan; ditandai = hanya yang ditandai palsu; semua = keduanya (dipakai halaman audit)
+    status = request.args.get('status', 'aktif').lower().strip()
+    clauses = [{"semua": "1=1", "ditandai": "ditandai_pada IS NOT NULL"}.get(status, "ditandai_pada IS NULL")]
     params = []
 
     if vehicle in ('motor', 'mobil'):
@@ -672,6 +937,7 @@ def get_plates():
     where_sql = " AND ".join(clauses)
     query = f"""
         SELECT id, nomor_plat, keyakinan, kesepakatan, waktu_terdeteksi, foto_crop, kamera_sumber, track_id,
+               ditandai_alasan, ditandai_oleh, ditandai_pada,
                COALESCE(jenis_kendaraan, CASE WHEN kamera_sumber LIKE '%Kamera 2%' THEN 'mobil' ELSE 'motor' END) AS jenis_kendaraan
         FROM log_plat
         WHERE {where_sql}
@@ -689,6 +955,50 @@ def get_plates():
         conn.close()
     return jsonify(rows)
 
+ALASAN_PALSU = {'bukan_plat', 'salah_baca', 'ganda', 'luar_jalur'}
+
+def _ubah_tanda(aksi, alasan=None):
+    """Tandai / kembalikan sejumlah catatan sekaligus dan simpan riwayatnya."""
+    data = request.get_json(silent=True)
+    ids = data.get('ids') if isinstance(data, dict) else None
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 500 or not all(type(i) is int for i in ids):
+        return jsonify({"status": "error", "message": "Pilih 1 sampai 500 catatan"}), 400
+    if aksi == 'tandai':
+        alasan = data.get('alasan')
+        if alasan not in ALASAN_PALSU:
+            return jsonify({"status": "error", "message": "Pilih alasan penandaan"}), 400
+
+    oleh = session['user']
+    waktu = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    syarat = "ditandai_pada IS NULL" if aksi == 'tandai' else "ditandai_pada IS NOT NULL"
+    berubah = []
+    with db_lock:
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            with conn:       # semua berhasil, atau tidak ada yang berubah
+                for plat_id in dict.fromkeys(ids):
+                    nilai = (alasan, oleh, waktu) if aksi == 'tandai' else (None, None, None)
+                    cur = conn.execute(
+                        f"UPDATE log_plat SET ditandai_alasan = ?, ditandai_oleh = ?, ditandai_pada = ? "
+                        f"WHERE id = ? AND {syarat}", (*nilai, plat_id))
+                    if cur.rowcount:
+                        berubah.append(plat_id)
+                        conn.execute("INSERT INTO log_verifikasi (plat_id, aksi, alasan, oleh, waktu) VALUES (?, ?, ?, ?, ?)",
+                                     (plat_id, aksi, alasan or '', oleh, waktu))
+        finally:
+            conn.close()
+    return jsonify({"status": "ok", "ids": berubah})
+
+@app.route('/api/plates/tandai', methods=['POST'])
+def mark_plates():
+    """Tandai catatan sebagai deteksi palsu. Data tetap ada di database."""
+    return _ubah_tanda('tandai')
+
+@app.route('/api/plates/kembalikan', methods=['POST'])
+def restore_plates():
+    """Batalkan tanda palsu."""
+    return _ubah_tanda('kembalikan')
+
 @app.route('/api/stats')
 def get_stats():
     """Mengambil statistik ringkas jumlah kendaraan motor, mobil, dan deteksi terbaru."""
@@ -696,24 +1006,24 @@ def get_stats():
         conn = sqlite3.connect(DB_PATH)
         conn.row_factory = sqlite3.Row
         c = conn.cursor()
-        c.execute("SELECT COUNT(*) FROM log_plat")
+        c.execute("SELECT COUNT(*) FROM plat_aktif")
         total = c.fetchone()[0]
-        c.execute("SELECT COUNT(*) FROM log_plat WHERE keyakinan = 'HIGH'")
+        c.execute("SELECT COUNT(*) FROM plat_aktif WHERE keyakinan = 'HIGH'")
         high = c.fetchone()[0]
         c.execute("""
-            SELECT COUNT(*) FROM log_plat
+            SELECT COUNT(*) FROM plat_aktif
             WHERE LOWER(COALESCE(jenis_kendaraan, CASE WHEN kamera_sumber LIKE '%Kamera 2%' THEN 'mobil' ELSE 'motor' END)) = 'motor'
         """)
         motor_count = c.fetchone()[0]
         c.execute("""
-            SELECT COUNT(*) FROM log_plat
+            SELECT COUNT(*) FROM plat_aktif
             WHERE LOWER(COALESCE(jenis_kendaraan, CASE WHEN kamera_sumber LIKE '%Kamera 2%' THEN 'mobil' ELSE 'motor' END)) = 'mobil'
         """)
         mobil_count = c.fetchone()[0]
 
         c.execute("""
             SELECT id, nomor_plat, keyakinan, waktu_terdeteksi, kamera_sumber
-            FROM log_plat
+            FROM plat_aktif
             WHERE LOWER(COALESCE(jenis_kendaraan, CASE WHEN kamera_sumber LIKE '%Kamera 2%' THEN 'mobil' ELSE 'motor' END)) = 'motor'
             ORDER BY id DESC LIMIT 1
         """)
@@ -722,7 +1032,7 @@ def get_stats():
 
         c.execute("""
             SELECT id, nomor_plat, keyakinan, waktu_terdeteksi, kamera_sumber
-            FROM log_plat
+            FROM plat_aktif
             WHERE LOWER(COALESCE(jenis_kendaraan, CASE WHEN kamera_sumber LIKE '%Kamera 2%' THEN 'mobil' ELSE 'motor' END)) = 'mobil'
             ORDER BY id DESC LIMIT 1
         """)
@@ -732,7 +1042,7 @@ def get_stats():
         c.execute("""
             SELECT id, nomor_plat, keyakinan, kesepakatan, waktu_terdeteksi, foto_crop, kamera_sumber,
                    COALESCE(jenis_kendaraan, CASE WHEN kamera_sumber LIKE '%Kamera 2%' THEN 'mobil' ELSE 'motor' END) AS jenis_kendaraan
-            FROM log_plat
+            FROM plat_aktif
             ORDER BY id DESC LIMIT 8
         """)
         recent = [dict(r) for r in c.fetchall()]

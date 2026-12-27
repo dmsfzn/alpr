@@ -78,6 +78,17 @@
                 <h2 id="h-results">{{ 'Log status kamera' if report_type == 'log_kamera' else 'Hasil deteksi' }}</h2>
                 <p><b id="count-total">0</b> {{ 'catatan' if report_type == 'log_kamera' else 'deteksi' }}: <b
                         id="count-motor">0</b> motor, <b id="count-mobil">0</b> mobil</p>
+                {% if report_type != 'log_kamera' %}
+                <div id="pick-bar" class="pick-bar hidden">
+                    <b><span id="pick-count">0</span> dipilih</b>
+                    <button type="button" id="btn-pick-clear" class="btn btn--sm">Batal pilih</button>
+                    <button type="button" id="btn-pick-mark" class="btn btn--sm btn--danger">Tandai palsu</button>
+                </div>
+                {% endif %}
+            </div>
+            <div id="notice" class="notice hidden" role="status">
+                <span id="notice-text"></span>
+                <button type="button" id="btn-undo" class="btn btn--sm">Urungkan</button>
             </div>
 
             <div class="table-wrap scroll-pane">
@@ -93,6 +104,8 @@
                         </tr>
                         {% else %}
                         <tr>
+                            <th scope="col" class="pick"><label><input type="checkbox" id="pick-all"
+                                        aria-label="Pilih semua catatan"></label></th>
                             <th scope="col">Foto</th>
                             <th scope="col">Plat</th>
                             <th scope="col">Jenis</th>
@@ -104,7 +117,7 @@
                     </thead>
                     <tbody id="tbody-all">
                         <tr>
-                            <td colspan="{{ 5 if report_type == 'log_kamera' else 6 }}" class="empty">Memuat data...
+                            <td colspan="{{ 5 if report_type == 'log_kamera' else 7 }}" class="empty">Memuat data...
                             </td>
                         </tr>
                     </tbody>
@@ -114,6 +127,32 @@
 
     </main>
 
+
+    <!-- ===================== TANDAI PALSU ===================== -->
+    <dialog id="modal-mark" class="dialog" aria-labelledby="mark-title">
+        <form id="form-mark" method="dialog">
+            <div class="card-head">
+                <h2 id="mark-title">Tandai palsu?</h2>
+            </div>
+            <div class="dialog-body">
+                <ul id="mark-items" class="mark-items"></ul>
+                <fieldset class="reasons">
+                    <legend>Alasan</legend>
+                    <label><input type="radio" name="alasan" value="bukan_plat" required> Bukan plat</label>
+                    <label><input type="radio" name="alasan" value="salah_baca"> Salah baca</label>
+                    <label><input type="radio" name="alasan" value="ganda"> Ganda</label>
+                    <label><input type="radio" name="alasan" value="luar_jalur"> Di luar jalur</label>
+                </fieldset>
+                <p class="muted small">Catatan tidak lagi muncul di rekap, statistik, dan laporan. Datanya tetap tersimpan
+                    dan bisa dikembalikan dari halaman Audit Sistem.</p>
+                <p id="mark-msg" class="alert hidden" role="alert"></p>
+            </div>
+            <div class="card-foot">
+                <button type="button" id="btn-mark-cancel" class="btn">Batal</button>
+                <button type="submit" id="btn-mark-ok" class="btn btn--danger">Tandai palsu</button>
+            </div>
+        </form>
+    </dialog>
 
     <!-- ===================== MODAL LAPORAN ===================== -->
     <dialog id="modal-report" class="modal" aria-labelledby="modal-toolbar-title">
@@ -277,7 +316,7 @@
             validasi_tinggi: "Hanya kendaraan dengan keyakinan tinggi, lengkap dengan persentase akurasinya.",
             log_kamera: "Riwayat waktu kamera mulai aktif, berhenti, atau terputus pada masing-masing jalur.",
             statistik_jalur: "Dikelompokkan per plat unik: jumlah melintas, pertama terlihat, dan terakhir terlihat.",
-            audit_sistem: "Detail teknis: ID record, track ID, skor voting OCR, dan nama file crop."
+            audit_sistem: "Detail teknis: ID record, track ID, skor voting OCR, nama file crop, dan catatan yang ditandai palsu."
         };
 
         // Status verifikasi mengikuti tingkat keyakinan OCR, bukan teks tetap.
@@ -286,6 +325,12 @@
             MEDIUM: "Perlu verifikasi petugas (keyakinan sedang)",
             LOW: "Belum terverifikasi, perlu pemeriksaan manual (keyakinan rendah)"
         };
+
+        const TRASH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>';
+        const picked = new Set();   // id catatan yang dicentang
+        let markIds = [];           // id yang sedang ditanyakan di dialog
+        let undoIds = [];
+        let noticeTimer = null;
 
         let filteredRecords = [];
         let hasLoaded = false;
@@ -299,7 +344,7 @@
 
         function renderLoadError() {
             document.getElementById('tbody-all').innerHTML = `
-                <tr><td colspan="6" class="empty">
+                <tr><td colspan="7" class="empty">
                     <strong class="empty-title">Data tidak bisa dimuat</strong>
                     Server tidak terjangkau. Periksa koneksi ke komputer server, lalu coba lagi.
                     <div class="empty-action"><button type="button" class="btn btn--sm" data-retry-load="1">Coba lagi</button></div>
@@ -443,6 +488,10 @@
                 params.set('keyakinan', 'HIGH');
             }
 
+            if (reportType === 'audit_sistem') {
+                params.set('status', 'semua');   // audit juga menampilkan yang ditandai palsu
+            }
+
             const endpoint = reportType === 'log_kamera' ? '/api/camera-logs' : '/api/plates';
             try {
                 const res = await fetch(endpoint + '?' + params.toString());
@@ -457,7 +506,7 @@
                 filteredRecords = rows;
 
                 // Muat ulang otomatis tiap 5 detik; render ulang hanya bila datanya berubah
-                const signature = reportType + '|' + params.toString() + '|' + rows.map(r => r.id).join(',');
+                const signature = reportType + '|' + params.toString() + '|' + rows.map(r => r.id + (r.ditandai_pada || '')).join(',');
                 if (signature === lastSignature) return;
                 lastSignature = signature;
 
@@ -470,7 +519,11 @@
                 if (reportType === 'log_kamera') {
                     renderCameraLogRows('tbody-all', rows, 'Belum ada log kamera aktif/mati untuk filter ini.');
                 } else {
+                    // Pilihan hanya berlaku untuk catatan yang masih terlihat
+                    const pickable = new Set(rows.filter(r => !r.ditandai_pada).map(r => r.id));
+                    picked.forEach(id => { if (!pickable.has(id)) picked.delete(id); });
                     renderTableRows('tbody-all', rows, 'Tidak ada deteksi untuk filter ini. Ubah tanggal atau jenis kendaraan.');
+                    updatePickBar();
                 }
             } catch (err) {
                 console.error(err);
@@ -504,7 +557,7 @@
         function renderTableRows(tbodyId, rows, emptyMsg) {
             const tbody = document.getElementById(tbodyId);
             if (!rows || rows.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="6" class="empty">${emptyMsg}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="7" class="empty">${emptyMsg}</td></tr>`;
                 return;
             }
 
@@ -514,19 +567,130 @@
                     ? `<a href="${esc(url)}" target="_blank" rel="noopener" title="Buka foto penuh"><img class="thumb" src="${esc(url)}" alt="Foto plat ${esc(p.nomor_plat)}" loading="lazy"></a>`
                     : '<span class="nophoto">-</span>';
 
+                const id = Number(p.id);
+                const marked = Boolean(p.ditandai_pada);
+                const isPicked = picked.has(id);
+                const pick = marked ? '' : `<label><input type="checkbox" data-pick-id="${id}" ${isPicked ? 'checked' : ''} aria-label="Pilih ${esc(p.nomor_plat)}"></label>`;
+                const status = marked
+                    ? `<span class="marked-note">Palsu: ${esc(ALPR.reasonLabel(p.ditandai_alasan))}</span>
+                       <span class="marked-by">${esc(p.ditandai_oleh)}, ${esc(ALPR.shortTime(p.ditandai_pada))}</span>`
+                    : ALPR.confHTML(p.keyakinan);
+                const actions = marked
+                    ? `<button type="button" data-restore-id="${id}" class="btn btn--sm">Kembalikan</button>`
+                    : `<button type="button" data-report-id="${id}" class="btn btn--sm">Buat surat</button>
+                       <button type="button" data-mark-id="${id}" class="btn btn--sm btn--icon" title="Tandai palsu" aria-label="Tandai palsu ${esc(p.nomor_plat)}">${TRASH_ICON}</button>`;
+
                 return `
-                    <tr>
+                    <tr class="${marked ? 'is-marked' : ''}${isPicked ? 'is-picked' : ''}">
+                        <td class="pick">${pick}</td>
                         <td>${foto}</td>
                         <td>${ALPR.plateHTML(p.nomor_plat, 'sm')}</td>
                         <td>${ALPR.jenisLabel(p)}</td>
                         <td class="num">${esc(ALPR.shortTime(p.waktu_terdeteksi))}</td>
-                        <td>${ALPR.confHTML(p.keyakinan)}</td>
-                        <td class="c">
-                            <button type="button" data-report-id="${Number(p.id)}" class="btn btn--sm">Buat surat</button>
-                        </td>
+                        <td>${status}</td>
+                        <td><div class="row-actions">${actions}</div></td>
                     </tr>
                 `;
             }).join('');
+        }
+
+        // ---------- Tandai palsu: disembunyikan dari rekap, tidak dihapus dari database ----------
+        function updatePickBar() {
+            const all = document.getElementById('pick-all');
+            if (!all) return;
+            const total = filteredRecords.filter(r => !r.ditandai_pada).length;
+            document.getElementById('pick-bar').classList.toggle('hidden', picked.size === 0);
+            document.getElementById('pick-count').innerText = picked.size;
+            all.checked = total > 0 && picked.size === total;
+            all.indeterminate = picked.size > 0 && picked.size < total;
+            all.disabled = total === 0;
+        }
+
+        function setPicked(id, on) {
+            if (on) picked.add(id); else picked.delete(id);
+            const box = document.querySelector(`[data-pick-id="${id}"]`);
+            if (box) {
+                box.checked = on;
+                box.closest('tr').classList.toggle('is-picked', on);
+            }
+        }
+
+        function openMarkDialog(ids) {
+            const items = filteredRecords.filter(r => ids.includes(r.id) && !r.ditandai_pada);
+            if (!items.length) return;
+            markIds = items.map(r => r.id);
+            document.getElementById('form-mark').reset();
+            document.getElementById('mark-msg').classList.add('hidden');
+            document.getElementById('mark-title').innerText = items.length === 1 ? 'Tandai catatan ini palsu?' : `Tandai ${items.length} catatan palsu?`;
+            const list = document.getElementById('mark-items');
+            const shown = items.slice(0, 6);
+            list.classList.toggle('is-single', items.length === 1);
+            list.innerHTML = shown.map(r => `
+                <li>${r.foto_crop ? `<img src="${esc(ALPR.cropUrl(r.foto_crop))}" alt="Foto ${esc(r.nomor_plat)}">` : ''}
+                    ${ALPR.plateHTML(r.nomor_plat, 'sm')}</li>`).join('')
+                + (items.length > shown.length ? `<li class="muted small">dan ${items.length - shown.length} lainnya</li>` : '');
+            document.getElementById('modal-mark').showModal();
+        }
+
+        async function postPlates(action, body) {
+            const res = await fetch(`/api/plates/${action}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            if (res.status === 401) {
+                window.location.href = '/login';
+                return null;
+            }
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return (await res.json()).ids;
+        }
+
+        function showNotice(text, ids) {
+            clearTimeout(noticeTimer);
+            undoIds = ids || [];
+            document.getElementById('notice-text').innerText = text;
+            document.getElementById('btn-undo').classList.toggle('hidden', !undoIds.length);
+            document.getElementById('notice').classList.remove('hidden');
+            noticeTimer = setTimeout(hideNotice, 15000);
+        }
+
+        function hideNotice() {
+            document.getElementById('notice').classList.add('hidden');
+        }
+
+        async function submitMark(e) {
+            e.preventDefault();
+            const btn = document.getElementById('btn-mark-ok');
+            const alasan = new FormData(e.target).get('alasan');
+            btn.disabled = true;
+            try {
+                const ids = await postPlates('tandai', { ids: markIds, alasan });
+                if (!ids) return;
+                picked.clear();
+                document.getElementById('modal-mark').close();
+                showNotice(`${ids.length} catatan ditandai palsu (${ALPR.reasonLabel(alasan).toLowerCase()}).`, ids);
+                await applyFilters();
+            } catch (err) {
+                console.error(err);
+                const msg = document.getElementById('mark-msg');
+                msg.innerText = 'Belum tersimpan. Periksa koneksi ke server, lalu coba lagi.';
+                msg.classList.remove('hidden');
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function restorePlates(ids) {
+            try {
+                const done = await postPlates('kembalikan', { ids });
+                if (!done) return;
+                showNotice(`${done.length} catatan dikembalikan ke rekap.`);
+                await applyFilters();
+            } catch (err) {
+                console.error(err);
+                showNotice('Catatan belum dikembalikan. Periksa koneksi ke server, lalu coba lagi.', undoIds);
+            }
         }
 
         function setModalPrintMeta(docNo) {
@@ -725,10 +889,11 @@
                 const highCount = filteredRecords.filter(r => r.keyakinan === 'HIGH').length;
                 const medCount = filteredRecords.filter(r => r.keyakinan === 'MEDIUM').length;
                 const lowCount = filteredRecords.filter(r => r.keyakinan === 'LOW').length;
+                const markedCount = filteredRecords.filter(r => r.ditandai_pada).length;
 
                 setSummaryBox(
                     ['Periode audit', 'Total log record', 'Tinggi / sedang / rendah', 'Foto bukti tersedia'],
-                    [periodLabel, `${filteredRecords.length} baris`, `${highCount} / ${medCount} / ${lowCount}`, `${withPhoto} dari ${filteredRecords.length}`]
+                    [periodLabel, `${filteredRecords.length} baris (${markedCount} ditandai palsu)`, `${highCount} / ${medCount} / ${lowCount}`, `${withPhoto} dari ${filteredRecords.length}`]
                 );
 
                 thead.innerHTML = `
@@ -739,10 +904,11 @@
                         <th>Nomor plat</th>
                         <th class="c">Voting OCR</th>
                         <th>Berkas foto crop</th>
+                        <th>Status</th>
                     </tr>`;
 
                 tbody.innerHTML = filteredRecords.length === 0
-                    ? '<tr><td colspan="6" class="empty">Tidak ada log audit pada filter ini.</td></tr>'
+                    ? '<tr><td colspan="7" class="empty">Tidak ada log audit pada filter ini.</td></tr>'
                     : filteredRecords.map(p => {
                         const acc = p.kesepakatan ? `${Math.round(p.kesepakatan * 100)}%` : '-';
                         const fileName = p.foto_crop ? p.foto_crop.split(/[\\/]/).pop() : '(tidak ada)';
@@ -754,6 +920,7 @@
                                 <td class="mono">${esc(p.nomor_plat)}</td>
                                 <td class="c">${esc(ALPR.confLabel(p.keyakinan))} (${acc})</td>
                                 <td class="id">${esc(fileName)}</td>
+                                <td>${p.ditandai_pada ? `<strong>Palsu: ${esc(ALPR.reasonLabel(p.ditandai_alasan))}</strong><br>${esc(p.ditandai_oleh)}, ${esc(ALPR.shortTime(p.ditandai_pada))}` : 'Aktif'}</td>
                             </tr>`;
                     }).join('');
 
@@ -883,10 +1050,40 @@
                 bukaReportSatuan(Number(reportBtn.dataset.reportId));
                 return;
             }
+            const markBtn = e.target.closest('[data-mark-id]');
+            if (markBtn) {
+                openMarkDialog([Number(markBtn.dataset.markId)]);
+                return;
+            }
+            const restoreBtn = e.target.closest('[data-restore-id]');
+            if (restoreBtn) {
+                restorePlates([Number(restoreBtn.dataset.restoreId)]);
+                return;
+            }
             if (e.target.closest('[data-retry-load]')) {
                 applyFilters();
             }
         });
+
+        document.getElementById('tbody-all').addEventListener('change', function (e) {
+            if (!e.target.dataset.pickId) return;
+            setPicked(Number(e.target.dataset.pickId), e.target.checked);
+            updatePickBar();
+        });
+        if (document.getElementById('pick-all')) {
+            document.getElementById('pick-all').addEventListener('change', function (e) {
+                filteredRecords.filter(r => !r.ditandai_pada).forEach(r => setPicked(r.id, e.target.checked));
+                updatePickBar();
+            });
+            document.getElementById('btn-pick-clear').addEventListener('click', () => {
+                [...picked].forEach(id => setPicked(id, false));
+                updatePickBar();
+            });
+            document.getElementById('btn-pick-mark').addEventListener('click', () => openMarkDialog([...picked]));
+        }
+        document.getElementById('form-mark').addEventListener('submit', submitMark);
+        document.getElementById('btn-mark-cancel').addEventListener('click', () => document.getElementById('modal-mark').close());
+        document.getElementById('btn-undo').addEventListener('click', () => restorePlates(undoIds));
 
         applyFilters();
         setInterval(applyFilters, 5000);
